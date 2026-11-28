@@ -182,6 +182,16 @@ class SunatBotInternalController extends Controller
         $phone   = (string) $data['no_telp'];
         $message = (string) $data['message'];
 
+        // Nomor internal (staf) tidak dibalas otomatis — per dr. Yoga
+        // 2026-11-29: HP Rona (62895369269190) kirim link QR BPJS ke nomor
+        // sunat lalu dibalas bot "Sunat tidak bisa BPJS". Pesan tetap masuk
+        // ke admin (handled=false), hanya AI yang diam.
+        $noAuto = array_map(fn ($x) => preg_replace('/\D/', '', (string) $x), (array) config('sunatbot.no_autoreply_phones', []));
+        if (in_array(preg_replace('/\D/', '', $phone), $noAuto, true)) {
+            Log::info('SUNATBOT_NO_AUTOREPLY_INTERNAL', ['phone' => $phone]);
+            return response()->json(['ok' => true, 'handled' => false, 'replies' => []]);
+        }
+
         // AI OFF guard — per instruksi dr. Yoga 2026-08-15: kalau admin
         // sudah balas manual dari HP sunat atau bot sudah handoff, AI
         // dimatikan sampai besok 00:00 WIB. Defense-in-depth: atika

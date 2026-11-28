@@ -17,6 +17,9 @@ return [
     'klinik_utama_sunat_redirect_number' => env('SUNATBOT_KLINIK_UTAMA_REDIRECT_NUMBER', '62895369269190'),
     // Nomor operator/admin yang dapat notifikasi WA tiap booking baru
     // via sunat bot (mirror atika JadwalSunatController hardcode).
+    // Nomor internal/staf yang TIDAK dibalas otomatis oleh SunatBot (dr. Yoga 2026-11-29).
+    'no_autoreply_phones' => array_values(array_filter(array_map('trim', explode(',', (string) env('SUNATBOT_NO_AUTOREPLY_PHONES', '62895369269190'))))),
+
     'nomor_operator' => env('SUNATBOT_NOMOR_OPERATOR', '6281381912803'),
     // Public base URL where atika serves the bot_media directory.
     // Uploads land in atika/public/bot_media/ and the bot reaches them at

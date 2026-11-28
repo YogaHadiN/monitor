@@ -158,7 +158,7 @@ class SunatBotAgent
                     || $session->getData('booking_usia_anak') === null
                     || empty($session->getData('indikasi_khitan'))
                     || empty($session->getData('postur_tubuh'))
-                    || empty($session->getData('riwayat_kesehatan'))
+                    || $this->bookingFieldKosong('riwayat_kesehatan', $session->getData('riwayat_kesehatan'))
                 );
 
                 $hargaStarted = $session->getData('nama_orang_tua') !== null;
@@ -1845,6 +1845,17 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         'indikasi_khitan', 'postur_tubuh', 'riwayat_kesehatan',
     ];
 
+    /** Penanda riwayat kesehatan yg belum dijawab customer saat harga dikirim. */
+    private const RIWAYAT_BELUM_DIJAWAB = 'belum dijawab';
+
+    /** Field kosong ATAU riwayat masih "belum dijawab" → dianggap belum terisi di BOOKING. */
+    private function bookingFieldKosong(string $f, $v): bool
+    {
+        if ($v === null || $v === '') return true;
+        return $f === 'riwayat_kesehatan'
+            && mb_strtolower(trim((string) $v)) === self::RIWAYAT_BELUM_DIJAWAB;
+    }
+
     /**
      * Save fields booking ke collected_data. Validate slot (blackout,
      * konflik BOOKED, spillover 2 jam). Return status + missing[] utk LLM
@@ -2024,7 +2035,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         foreach (self::BOOKING_SAFETY_FIELDS as $sf) {
             $v = $session->getData($sf);
-            if ($v === null || $v === '') {
+            if ($this->bookingFieldKosong($sf, $v)) {
                 $missing[] = $sf;
             } else {
                 $filled[] = $sf;
@@ -2176,7 +2187,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         foreach (self::BOOKING_SAFETY_FIELDS as $sf) {
             $v = $session->getData($sf);
-            if ($v === null || $v === '') $missing[] = $sf;
+            if ($this->bookingFieldKosong($sf, $v)) $missing[] = $sf;
         }
         if ($missing !== []) {
             return [
@@ -2690,7 +2701,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                         break;
                     }
                 }
-            } else {
+            } elseif ($botAskedThisField) {
+                // dr. Yoga 2026-11-29: negasi hanya dihitung kalau datang SETELAH
+                // bot bertanya field ini (kasus ...3167: "Tidak ada" utk keluhan /
+                // "Tidak gemuk" utk postur ikut terhitung sbg jawaban riwayat).
                 foreach ($negationPatterns as $np) {
                     if (str_contains($text, mb_strtolower($np))) {
                         $customerSaidNegation = true;
@@ -2858,7 +2872,9 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $safetyDefaults = [
                 'indikasi_khitan'   => 'tidak ada',
                 'postur_tubuh'      => 'normal',
-                'riwayat_kesehatan' => 'tidak ada',
+                // dr. Yoga 2026-11-29: riwayat TIDAK diisi "tidak ada" diam2 —
+                // catat "belum dijawab" supaya ditanya ulang saat booking.
+                'riwayat_kesehatan' => self::RIWAYAT_BELUM_DIJAWAB,
             ];
             $stillMissing = [];
             foreach ($missing as $f) {
@@ -3090,6 +3106,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             if ($strVal === '') continue;
             // Skip placeholder-looking names
             if ($key === 'nama_orang_tua' && in_array(mb_strtolower($strVal), $placeholders, true)) {
+                continue;
+            }
+            if ($key === 'riwayat_kesehatan' && mb_strtolower($strVal) === self::RIWAYAT_BELUM_DIJAWAB) {
+                $lines[] = "- {$label}: BELUM DIJAWAB customer — kalau customer lanjut BOOKING, WAJIB tanya ulang riwayat kesehatan (jantung, autisme, kelainan pembekuan darah, dll) sebelum finalize.";
                 continue;
             }
             if ($key === 'usia_anak') {
