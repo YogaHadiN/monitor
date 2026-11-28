@@ -58,7 +58,20 @@
                     </a>
 
                     {{-- Fallback: Web --}}
-                    @if (!($libur ?? false))
+                    @php $webTutup = ((int) date('G') < 7 || (int) date('G') > 21); @endphp
+                    @if (session('pesan'))
+                        <div style="margin-top:8px;">{!! session('pesan') !!}</div>
+                    @endif
+                    @if (!($libur ?? false) && $webTutup)
+                        {{-- dr. Yoga 2026-11-28: di luar jam buka tombol web tidak bisa diklik → tampilkan jelas --}}
+                        <div class="btn btn-block" style="background:#f7f7f7; color:#999; font-weight:500; padding:12px; border:1px dashed #d4d9dd; cursor:not-allowed; white-space:normal;">
+                            Daftar Lewat Web
+                            <br>
+                            <small style="font-weight:normal; color:#b55;">
+                                Ditutup — dibuka kembali jam 07.00 WIB.<br>Pendaftaran langsung di klinik terakhir jam 22.30.
+                            </small>
+                        </div>
+                    @elseif (!($libur ?? false))
                         <a href="{{ url('daftar_online') }}"
                            class="btn btn-block"
                            style="background:#f0f3f5; color:#333; font-weight:500; padding:12px; border:1px solid #d4d9dd;">
