@@ -99,6 +99,11 @@ class TelegramController extends Controller
             return;
         }
 
+        // Bukti transaksi pengeluaran: reviewer REPLY prompt bukti dgn foto/PDF (dr. Yoga 2026-11-29).
+        if (isset($msg['reply_to_message']['message_id']) && $this->simpanBuktiPengeluaran($chatId, $msg)) {
+            return;
+        }
+
         // Prioritas: kalau user tap tombol "Kirim Nomor HP", Telegram
         // kirim update dgn message.contact — handle dulu.
         if (isset($msg['contact'])) {
@@ -416,6 +421,77 @@ class TelegramController extends Controller
         }
     }
 
+    private function handlePengeluaranApprove(string $callbackId, int $chatId, int $messageId, string $aksi, int $id): void
+    {
+        $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
+        if ($chatId !== $reviewer) {
+            $this->tg->answerCallbackQuery($callbackId, 'Tidak diizinkan.', true);
+            Log::warning('PGL_APPROVE_DITOLAK', ['chat_id' => $chatId, 'id' => $id]);
+            return;
+        }
+        $a = \DB::table('pengeluaran_approvals')->where('id', $id)->first(['id', 'status']);
+        if (!$a) {
+            $this->tg->answerCallbackQuery($callbackId, 'Data tidak ditemukan.', true);
+            return;
+        }
+        if ($aksi === 'done' || $a->status !== 'pending') {
+            $label = ['approved' => 'Klinik — sedang dicatat', 'applied' => 'Sudah tercatat di pengeluaran klinik',
+                'rejected' => 'Ditandai bukan klinik', 'notified' => 'Ditandai bukan klinik', 'gagal' => 'Gagal dicatat',
+                'expired' => 'Kedaluwarsa'][$a->status] ?? $a->status;
+            $this->tg->answerCallbackQuery($callbackId, $label);
+            return;
+        }
+        $status = $aksi === 'ok' ? 'approved' : 'rejected';
+        \DB::table('pengeluaran_approvals')->where('id', $id)->where('status', 'pending')->update([
+            'status' => $status, 'decided_at' => now(), 'decided_by_chat_id' => $chatId, 'updated_at' => now(),
+        ]);
+        Log::info('PGL_' . strtoupper($status), ['id' => $id]);
+        $this->tg->answerCallbackQuery($callbackId, $status === 'approved' ? 'Klinik ✅ — dicatat ±1 menit' : 'Bukan klinik ❌');
+        if ($messageId > 0) {
+            $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
+                ['text' => $status === 'approved' ? '⏳ Klinik — sedang dicatat…' : '❌ Bukan klinik ' . now()->format('d/m H:i'),
+                 'callback_data' => 'pgl_done:' . $id],
+            ]]]);
+        }
+    }
+
+    /**
+     * Reviewer reply prompt "kirim bukti" (pengeluaran_approvals.tg_ask_message_id) dgn foto/PDF →
+     * upload ke S3 img/belanja/lain/ + set pengeluarans.faktur_image. Return true kalau ditangani.
+     */
+    private function simpanBuktiPengeluaran(int $chatId, array $msg): bool
+    {
+        $replyId = (int) ($msg['reply_to_message']['message_id'] ?? 0);
+        $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
+        if ($replyId === 0 || $chatId !== $reviewer) return false;
+        $a = \DB::table('pengeluaran_approvals')
+            ->where(fn ($q) => $q->where('tg_ask_message_id', $replyId)->orWhere('tg_message_id', $replyId))
+            ->whereNotNull('pengeluaran_id')->orderByDesc('id')->first();
+        if (!$a) return false;
+        $media = $this->extractMedia($msg);
+        if ($media === null || !in_array($media['kind'], ['photo', 'document'], true) || empty($media['file_id'])) {
+            $this->tg->sendMessage($chatId, 'Kirim bukti berupa *foto* atau *PDF* dengan me-reply pesan ini ya.', ['parse_mode' => 'Markdown']);
+            return true;
+        }
+        try {
+            $url = $this->tg->fileDownloadUrl($media['file_id']);
+            $isi = $url ? @file_get_contents($url) : false;
+            if ($isi === false) throw new \RuntimeException('download gagal');
+            $ext = strtolower(pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION) ?: ($media['kind'] === 'photo' ? 'jpg' : 'pdf'));
+            $fn = 'faktur' . $a->pengeluaran_id . '_tg_' . time() . '.' . $ext;
+            \Storage::disk('s3')->put('img/belanja/lain/' . $fn, $isi);
+            \DB::table('pengeluarans')->where('id', $a->pengeluaran_id)->update(['faktur_image' => $fn, 'updated_at' => now()]);
+            \DB::table('pengeluaran_approvals')->where('id', $a->id)->update(['bukti_filename' => $fn, 'updated_at' => now()]);
+            Log::info('PGL_BUKTI_TERSIMPAN', ['id' => $a->id, 'pengeluaran_id' => $a->pengeluaran_id, 'file' => $fn]);
+            $this->tg->sendMessage($chatId, '📎 Bukti tersimpan di pengeluaran #' . $a->pengeluaran_id . '.',
+                ['reply_to_message_id' => (int) ($msg['message_id'] ?? 0)]);
+        } catch (\Throwable $e) {
+            Log::error('PGL_BUKTI_GAGAL', ['id' => $a->id, 'error' => $e->getMessage()]);
+            $this->tg->sendMessage($chatId, '⚠️ Bukti gagal disimpan, coba kirim ulang.');
+        }
+        return true;
+    }
+
     private function simpanAlasanTolakTransaksi(int $chatId, array $pending, string $alasan): void
     {
         $id = (int) ($pending['id'] ?? 0);
@@ -631,6 +707,12 @@ class TelegramController extends Controller
         // Approval tulis Google Calendar (dr. Yoga 2026-11-11). Eksekusi oleh hermes-vps.
         if (preg_match('/^kal_(ok|no|done):(\d+)$/', $data, $m)) {
             $this->handleKalenderApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
+            return;
+        }
+
+        // Pengeluaran dari email: Klinik / Bukan (dr. Yoga 2026-11-29). Eksekusi oleh hermes-vps (~/bin/pgl_approval.py).
+        if (preg_match('/^pgl_(ok|no|done):(\d+)$/', $data, $m)) {
+            $this->handlePengeluaranApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
             return;
         }
 
