@@ -468,9 +468,29 @@ class TelegramController extends Controller
             ->where(fn ($q) => $q->where('tg_ask_message_id', $replyId)->orWhere('tg_message_id', $replyId))
             ->whereNotNull('pengeluaran_id')->orderByDesc('id')->first();
         if (!$a) return false;
+        // dr. Yoga 2026-11-30: reply TEKS (atau caption foto/PDF) = keperluan pengeluaran ("untuk apa"),
+        // ditambahkan ke pengeluarans.keterangan supaya jelas penggunaannya.
+        $teks = trim((string) ($msg['text'] ?? $msg['caption'] ?? ''));
+        if ($teks !== '' && !str_starts_with($teks, '/')) {
+            try {
+                $p = \DB::table('pengeluarans')->where('id', $a->pengeluaran_id)->first(['keterangan']);
+                $ket = preg_replace('/\s*— Untuk: .*$/su', '', (string) optional($p)->keterangan);
+                $baru = mb_substr(trim($ket . ' — Untuk: ' . $teks), 0, 1000);
+                \DB::table('pengeluarans')->where('id', $a->pengeluaran_id)->update(['keterangan' => $baru, 'updated_at' => now()]);
+                Log::info('PGL_KEPERLUAN_TERSIMPAN', ['id' => $a->id, 'pengeluaran_id' => $a->pengeluaran_id]);
+                if (empty($msg['photo']) && empty($msg['document'])) {
+                    $this->tg->sendMessage($chatId, '📝 Keterangan pengeluaran #' . $a->pengeluaran_id . ' disimpan: ' . $baru
+                        . "\n📎 Bukti foto/PDF bisa dikirim dengan me-reply pesan sebelumnya.",
+                        ['reply_to_message_id' => (int) ($msg['message_id'] ?? 0)]);
+                    return true;
+                }
+            } catch (\Throwable $e) {
+                Log::error('PGL_KEPERLUAN_GAGAL', ['id' => $a->id, 'error' => $e->getMessage()]);
+            }
+        }
         $media = $this->extractMedia($msg);
         if ($media === null || !in_array($media['kind'], ['photo', 'document'], true) || empty($media['file_id'])) {
-            $this->tg->sendMessage($chatId, 'Kirim bukti berupa *foto* atau *PDF* dengan me-reply pesan ini ya.', ['parse_mode' => 'Markdown']);
+            $this->tg->sendMessage($chatId, 'Reply dengan *teks* untuk keterangan keperluannya, atau *foto/PDF* untuk bukti.', ['parse_mode' => 'Markdown']);
             return true;
         }
         try {
