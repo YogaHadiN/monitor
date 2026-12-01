@@ -174,6 +174,23 @@ class TelegramController extends Controller
             return;
         }
 
+        // dr. Yoga 2026-12-01: pasien minta file surat rujukan → cocokkan nama + tgl lahir, kirim PDF.
+        if ($text !== '' && $media === null) {
+            $rjkSelf = new \App\Services\RujukanSelfService($this->tg);
+            try {
+                if ($rjkSelf->sedangMenunggu($chatId)) {
+                    $rjkSelf->jawab($chatId, $tgUser->no_telp, $text);
+                    return;
+                }
+                if (\App\Services\RujukanSelfService::isPermintaan($text)) {
+                    $rjkSelf->mulai($chatId, $tgUser->no_telp, $text);
+                    return;
+                }
+            } catch (\Throwable $e) {
+                \Log::error('RUJUKAN_SELF_EXCEPTION', ['chat_id' => $chatId, 'err' => $e->getMessage(), 'line' => $e->getLine()]);
+            }
+        }
+
         // Delegate ke WablasController::webhook() lewat bridge —
         // full routing (daftar, cek antrian, batalkan, jadwal dokter,
         // chat admin, konfirmasi pembatalan, prosesAntrianOnline,
