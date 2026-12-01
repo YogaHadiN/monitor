@@ -14,8 +14,8 @@ use Illuminate\Support\Facades\Log;
  * (sering nomor keluarga), sehingga auto-send jam 07.00 tidak tahu rujukan mana
  * miliknya. Alur:
  *   1. Pesan berisi "rujuk" → cek rujukan yang sudah tersambung ke chat ini; kalau
- *      ada langsung kirim. Kalau belum, minta NAMA LENGKAP + TANGGAL LAHIR pasien.
- *   2. Cocokkan pasien (tanggal lahir sama + nama mirip) → rujukan approved = 1
+ *      ada langsung kirim. Kalau belum, minta NOMOR KARTU BPJS (13 digit) pasien.
+ *   2. Cocokkan pasien (nomor BPJS sama persis, if-else biasa, tanpa AI) → rujukan approved = 1
  *      ber-PDF ≤ 30 hari. Rujukan kemarin/lebih lama dikirim langsung; rujukan
  *      hari ini dijadwalkan otomatis besok 07.00 (aturan H+1 tetap).
  *   3. telegram_chat_id disimpan ke pasien supaya rujukan berikutnya otomatis.
@@ -52,8 +52,8 @@ class RujukanSelfService
         }
         Cache::put(self::CACHE . $chatId, ['coba' => 0], now()->addMinutes(30));
         $this->balas($chatId, $noTelp,
-            "Baik Kak 🙏 Supaya surat rujukannya bisa kami kirim, mohon ketik *nama lengkap pasien* dan *tanggal lahir* dalam satu pesan.\n\n"
-            . "Contoh: *Siti Aminah 17-08-1990*");
+            "Baik Kak 🙏 Supaya surat rujukannya bisa kami kirim, mohon ketik *nomor kartu BPJS* pasien (13 digit).\n\n"
+            . "Contoh: *0001234567890*");
     }
 
     /** Langkah 2: pesan berisi nama + tanggal lahir */
@@ -68,17 +68,19 @@ class RujukanSelfService
             return;
         }
 
-        [$tgl, $nama] = $this->parse($t);
-        if (!$tgl || mb_strlen($nama) < 3) {
+        $noBpjs = preg_replace('/\D+/', '', $t);
+        if (strlen($noBpjs) !== 13) {
             $this->gagal($chatId, $noTelp, $st,
-                "Mohon ketik *nama lengkap* dan *tanggal lahir* (tgl-bln-thn) ya Kak.\nContoh: *Siti Aminah 17-08-1990*");
+                "Nomor kartu BPJS harus *13 digit* ya Kak.\nContoh: *0001234567890*");
             return;
         }
 
-        $pasienIds = $this->cariPasien($nama, $tgl);
+        $pasienIds = DB::table('pasiens')->where('tenant_id', 1)
+            ->where(fn ($q) => $q->where('nomor_asuransi_bpjs', $noBpjs)->orWhere('nomor_asuransi', $noBpjs))
+            ->pluck('id')->map(fn ($v) => (int) $v)->all();
         if (empty($pasienIds)) {
             $this->gagal($chatId, $noTelp, $st,
-                "Maaf Kak, data pasien *{$this->esc($nama)}* lahir *{$tgl->format('d-m-Y')}* belum kami temukan. Mohon cek lagi penulisan nama/tanggal lahir (sesuai KTP/kartu BPJS).");
+                "Maaf Kak, nomor BPJS *{$noBpjs}* belum terdaftar di data pasien kami. Mohon cek lagi nomornya.");
             return;
         }
 
@@ -190,35 +192,6 @@ class RujukanSelfService
     private function rujukanPasien(array $pasienIds)
     {
         return $this->baseQuery()->whereIn('ps.id', $pasienIds)->get();
-    }
-
-    private function parse(string $t): array
-    {
-        if (!preg_match('/(\d{1,2})\s*[-\/. ]\s*(\d{1,2})\s*[-\/. ]\s*(\d{2,4})/', $t, $m)) return [null, ''];
-        $y = (int) $m[3];
-        if ($y < 100) $y += ($y > (int) date('y') ? 1900 : 2000);
-        if (!checkdate((int) $m[2], (int) $m[1], $y)) return [null, ''];
-        $tgl  = Carbon::create($y, (int) $m[2], (int) $m[1])->startOfDay();
-        $nama = trim(preg_replace('/\s+/', ' ', preg_replace('/[^\pL\s\.\']/u', ' ', str_replace($m[0], ' ', $t))));
-        $nama = trim(preg_replace('/\b(nama|tgl|tanggal|lahir|pasien)\b/i', '', $nama));
-        return [$tgl, trim(preg_replace('/\s+/', ' ', $nama))];
-    }
-
-    private function cariPasien(string $nama, Carbon $tgl): array
-    {
-        $kandidat = DB::table('pasiens')->where('tenant_id', 1)->whereDate('tanggal_lahir', $tgl->toDateString())
-            ->limit(200)->get(['id', 'nama']);
-        $norm = fn ($s) => trim(preg_replace('/\s+/', ' ', preg_replace('/[^a-z\s]/', ' ', mb_strtolower((string) $s))));
-        $n = $norm($nama);
-        $kata = array_filter(explode(' ', $n), fn ($w) => mb_strlen($w) >= 3);
-        $ids = [];
-        foreach ($kandidat as $p) {
-            $pn = $norm($p->nama);
-            similar_text($n, $pn, $pct);
-            $sama = count(array_intersect($kata, explode(' ', $pn)));
-            if ($pct >= 70 || ($kata && $sama >= min(2, count($kata)))) $ids[] = (int) $p->id;
-        }
-        return $ids;
     }
 
     private function balas(int $chatId, ?string $noTelp, string $text): void
