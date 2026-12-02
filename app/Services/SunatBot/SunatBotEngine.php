@@ -2673,13 +2673,28 @@ class SunatBotEngine
         // {{usia_bb}} — format "<usia> <satuan>, <bb> kg" dari session
         // booking_* keys; kalau belum ada, kosong (template tidak akan
         // pernah render konfirmasi sebelum step usia_bb selesai).
-        $bookingUsiaBb = '';
+        // Auto-improve 2026-12-03: BB opsional (bot tidak lagi tanya BB) →
+        // dulu baris "Usia & BB" kosong kalau BB tidak ada. Sekarang tampil
+        // usia saja / BB saja, fallback ke key harga-flow (usia_anak,
+        // berat_badan_anak), dan "-" kalau dua-duanya kosong.
+        $bookingUsiaBb = '-';
         $bUsia = $session->getData('booking_usia_anak');
         $bUnit = $session->getData('booking_usia_anak_satuan') ?? 'tahun';
-        $bBb   = $session->getData('booking_berat_badan_anak');
-        if ($bUsia !== null && $bBb !== null) {
-            $bbDisplay     = (fmod((float) $bBb, 1.0) == 0) ? (int) $bBb : $bBb;
-            $bookingUsiaBb = $bUsia . ' ' . $bUnit . ', ' . $bbDisplay . ' kg';
+        if ($bUsia === null || $bUsia === '') {
+            $bUsia = $session->getData('usia_anak');
+            $bUnit = $session->getData('usia_anak_satuan') ?? 'tahun';
+        }
+        $bBb = $session->getData('booking_berat_badan_anak');
+        if ($bBb === null || $bBb === '') {
+            $bBb = $session->getData('berat_badan_anak');
+        }
+        $usiaTxt = ($bUsia !== null && $bUsia !== '') ? trim($bUsia . (is_numeric($bUsia) ? ' ' . $bUnit : '')) : '';
+        $bbTxt   = '';
+        if ($bBb !== null && $bBb !== '' && is_numeric($bBb) && (float) $bBb > 0) {
+            $bbTxt = ((fmod((float) $bBb, 1.0) == 0) ? (int) $bBb : $bBb) . ' kg';
+        }
+        if ($usiaTxt !== '' || $bbTxt !== '') {
+            $bookingUsiaBb = implode(', ', array_filter([$usiaTxt, $bbTxt], fn ($s) => $s !== ''));
         }
 
         $replacements = [
