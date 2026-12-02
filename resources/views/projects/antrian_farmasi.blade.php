@@ -205,6 +205,8 @@
     $(function () {
         refresh();
         setInterval(refresh, 20000);
+        // dr. Yoga 2026-12-02: muat ulang halaman tiap 30 menit supaya perubahan tampilan otomatis terpakai di TV.
+        setTimeout(function () { location.reload(); }, 30 * 60 * 1000);
 
         try {
             var pusher  = new Pusher("{{ env('PUSHER_APP_KEY') }}", {
