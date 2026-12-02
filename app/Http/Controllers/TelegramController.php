@@ -560,6 +560,19 @@ class TelegramController extends Controller
         $this->tg->sendMessage($chatId, "❌ Edit transaksi #{$id} ditolak. Data tidak diubah; alasan dikirim ke staf pengaju dalam ±1 menit.");
     }
 
+    /** dr. Yoga 2026-12-02: riwayat approve/reject rujukan (tabel rujukan_review_logs). */
+    private function catatReviewRujukan(int $rujukanId, int $status, int $chatId, ?string $alasan): void
+    {
+        try {
+            \DB::table('rujukan_review_logs')->insert([
+                'rujukan_id' => $rujukanId, 'status' => $status, 'alasan' => $alasan, 'chat_id' => $chatId,
+                'sumber' => 'telegram', 'tenant_id' => 1, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('RUJUKAN_REVIEW_LOG_GAGAL', ['rujukan_id' => $rujukanId, 'err' => $e->getMessage()]);
+        }
+    }
+
     private function handleRujukanApprove(string $callbackId, int $chatId, int $messageId, string $aksi, int $rujukanId): void
     {
         $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
@@ -604,6 +617,7 @@ class TelegramController extends Controller
                 'approved_by_chat_id' => $chatId,
             ]);
             Log::info('RUJUKAN_REVIEW', ['rujukan_id' => $rujukanId, 'status' => $status, 'chat_id' => $chatId]);
+            $this->catatReviewRujukan($rujukanId, $status, $chatId, null);
             $this->tg->answerCallbackQuery($callbackId, $status === 1 ? 'Rujukan disetujui ✅' : 'Rujukan ditolak ❌');
         }
 
@@ -661,6 +675,7 @@ class TelegramController extends Controller
             'approved' => -1, 'approved_at' => now(), 'approved_by_chat_id' => $chatId, 'disapprove_reason' => $alasan,
         ]);
         Log::info('RUJUKAN_REVIEW', ['rujukan_id' => $rujukanId, 'status' => -1, 'chat_id' => $chatId, 'alasan' => true]);
+        $this->catatReviewRujukan($rujukanId, -1, $chatId, $alasan);
 
         if ($messageId > 0) {
             $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
