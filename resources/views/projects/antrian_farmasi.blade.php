@@ -15,8 +15,9 @@
             margin: 0;
         }
         * { box-sizing: border-box; text-align: center; }
+        /* dr. Yoga 2026-12-02: sisi kanan terpotong di TV farmasi — lebar ikut layar + margin aman (overscan TV) */
         @media (min-width: 1px){
-            .container { width: 1280px; height: 100vh; }
+            .container { width: 100%; max-width: 100%; height: 100vh; padding: 0 3vw 0 2vw; overflow: hidden; }
         }
         [class*="col-"] { background-color: #3AA6B9; }
         table tr td, table tr th { background-color: #fff; }
