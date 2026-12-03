@@ -2629,7 +2629,25 @@ class SunatBotEngine
         }
 
         $bubbles = array_values(array_filter($bubbles, fn ($b) => $b !== ''));
+        $bubbles = $this->gabungBubbleTanpaKata($bubbles);
         return $bubbles ?: [$text];
+    }
+
+    /**
+     * Bubble tanpa huruf/angka (mis. "🙏") digabung ke bubble sebelumnya,
+     * jangan dikirim sbg bubble sendiri (kasus 2026-12-03).
+     */
+    private function gabungBubbleTanpaKata(array $bubbles): array
+    {
+        $out = [];
+        foreach ($bubbles as $b) {
+            if ($out !== [] && !preg_match('/[\p{L}\p{N}]/u', (string) $b)) {
+                $out[count($out) - 1] .= ' ' . $b;
+                continue;
+            }
+            $out[] = $b;
+        }
+        return $out;
     }
 
     private function endsWithAbbreviation(string $text): bool

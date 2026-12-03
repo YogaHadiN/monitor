@@ -1045,6 +1045,7 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    - Customer EKSPLISIT decline ("ga jadi", "batal", "cancel", "nanti aja / nanti kalau udah siap", "makasih ga usah", "belum butuh info harga") → boleh close dgn "Baik kak, kalau kapan-kapan butuh info harga silakan tanya lagi ya 🙏".
    - Customer switch topic ke pertanyaan lain (metode, lokasi, dsb) → handle interrupt (get_intent_response) + di penutup: "Balik ke tadi kak, boleh saya tau dengan kakak siapa?"
    🚫 DILARANG close HARGA flow dgn "Baik kak, tidak masalah..." tanpa customer bilang decline eksplisit. Itu bug — customer sudah minta harga di awal, wajib bantu sampai dapet quote atau decline eksplisit.
+   🚫 JANGAN kirim ulang pertanyaan yg PERSIS SAMA dgn bubble bot terakhir. Kalau customer cuma melengkapi/mengoreksi data sebelumnya (mis. bot sudah tanya indikasi setelah "Tia", lalu customer kirim "Tia dari Palasari legok") → save field barunya, lalu 1 bubble: akui singkat + pertanyaan yg sama dgn kalimat berbeda, contoh: "Baik kak Tia dari Palasari 🙏 Untuk anaknya ada keluhan medis, atau memang mau khitan saja?" (kasus 62882…7067, 2026-12-03).
 
 CONTOH GOOD FLOW:
   Customer: "Berapa harganya kak?"
@@ -3669,7 +3670,26 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
 
         $bubbles = array_values(array_filter($bubbles, fn ($b) => $b !== ''));
+        $bubbles = $this->gabungBubbleTanpaKata($bubbles);
         return $bubbles ?: [$text];
+    }
+
+    /**
+     * Bubble tanpa huruf/angka (mis. "🙏" sisa dari "…domisilinya? 🙏")
+     * digabung ke bubble sebelumnya — jangan dikirim sbg bubble sendiri
+     * (kasus 62852…3394 & 62882…7067, 2026-12-03).
+     */
+    private function gabungBubbleTanpaKata(array $bubbles): array
+    {
+        $out = [];
+        foreach ($bubbles as $b) {
+            if ($out !== [] && !preg_match('/[\p{L}\p{N}]/u', (string) $b)) {
+                $out[count($out) - 1] .= ' ' . $b;
+                continue;
+            }
+            $out[] = $b;
+        }
+        return $out;
     }
 
     private function endsWithAbbreviation(string $text): bool
