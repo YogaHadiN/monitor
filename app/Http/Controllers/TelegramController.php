@@ -573,6 +573,21 @@ class TelegramController extends Controller
         }
     }
 
+    /** Isi alasan pada log reject terakhir yg masih placeholder (dari tombol tolak). Return true kalau ada yg diisi. */
+    private function isiAlasanLogReject(int $rujukanId, string $alasan): bool
+    {
+        try {
+            $id = \DB::table('rujukan_review_logs')->where('rujukan_id', $rujukanId)->where('status', -1)
+                ->where('alasan', '(tombol tolak ditekan — alasan belum diisi)')->orderByDesc('id')->value('id');
+            if (!$id) return false;
+            \DB::table('rujukan_review_logs')->where('id', $id)->update(['alasan' => $alasan, 'updated_at' => now()]);
+            return true;
+        } catch (\Throwable $e) {
+            Log::error('RUJUKAN_REVIEW_LOG_GAGAL', ['rujukan_id' => $rujukanId, 'err' => $e->getMessage()]);
+            return false;
+        }
+    }
+
     private function handleRujukanApprove(string $callbackId, int $chatId, int $messageId, string $aksi, int $rujukanId): void
     {
         $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
@@ -597,6 +612,9 @@ class TelegramController extends Controller
             // Disapprove: tanya alasan dulu (dr. Yoga 2026-10-29). Status baru disimpan
             // setelah alasan dibalas, lalu alasan dikirim ke dokter pemeriksa via WA.
             \Cache::put('rjk_alasan:' . $chatId, ['rujukan_id' => $rujukanId, 'message_id' => $messageId], now()->addHour());
+            // dr. Yoga 2026-12-04: tekan tolak langsung tercatat di log (walau alasan belum diisi /
+            // kemudian di-approve), supaya riwayat "pernah di-reject" tidak hilang.
+            $this->catatReviewRujukan($rujukanId, -1, $chatId, '(tombol tolak ditekan — alasan belum diisi)');
             $this->tg->answerCallbackQuery($callbackId, 'Tulis alasan disapprove');
             $nama = \DB::table('rujukans as r')->join('periksas as p', 'p.id', '=', 'r.periksa_id')->join('pasiens as ps', 'ps.id', '=', 'p.pasien_id')
                 ->where('r.id', $rujukanId)->value('ps.nama');
@@ -611,6 +629,11 @@ class TelegramController extends Controller
         } else {
             $status = $aksi === 'ok' ? 1 : -1;
             $jamAt  = now();
+            $pend = \Cache::get('rjk_alasan:' . $chatId);
+            if (is_array($pend) && (int) ($pend['rujukan_id'] ?? 0) === $rujukanId) {
+                \Cache::forget('rjk_alasan:' . $chatId);   // tolak dibatalkan dg approve: jangan sampai pesan berikutnya dianggap alasan
+                $this->isiAlasanLogReject($rujukanId, '(ditolak tanpa alasan, lalu di-approve)');
+            }
             \DB::table('rujukans')->where('id', $rujukanId)->update([
                 'approved'            => $status,
                 'approved_at'         => $jamAt,
@@ -646,6 +669,7 @@ class TelegramController extends Controller
 
         if (in_array(mb_strtolower($alasan), ['batal', 'cancel', 'batalkan'], true)) {
             \Cache::forget('rjk_alasan:' . $chatId);
+            $this->isiAlasanLogReject($rujukanId, '(tombol tolak ditekan, lalu dibatalkan)');
             $this->tg->sendMessage($chatId, 'Disapprove dibatalkan. Status rujukan tidak diubah.');
             return;
         }
@@ -675,7 +699,9 @@ class TelegramController extends Controller
             'approved' => -1, 'approved_at' => now(), 'approved_by_chat_id' => $chatId, 'disapprove_reason' => $alasan,
         ]);
         Log::info('RUJUKAN_REVIEW', ['rujukan_id' => $rujukanId, 'status' => -1, 'chat_id' => $chatId, 'alasan' => true]);
-        $this->catatReviewRujukan($rujukanId, -1, $chatId, $alasan);
+        if (!$this->isiAlasanLogReject($rujukanId, $alasan)) {
+            $this->catatReviewRujukan($rujukanId, -1, $chatId, $alasan);
+        }
 
         if ($messageId > 0) {
             $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
