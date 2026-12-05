@@ -673,7 +673,8 @@ class SunatBotAgent
             ? "🎉 PROMO DESEMBER 2026: ADA PROMO Rp 500.000 (potongan Rp 500 ribu), berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
               . "   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
-              . "   - Saat menyebut harga paket, BOLEH tambahkan 1 kalimat: \"Bulan ini ada promo Rp 500 ribu (S&K berlaku, S&K diinfo pribadi oleh admin Rona).\""
+              . "   - HARGA YANG KAMU SEBUT = HARGA NORMAL, BELUM TERMASUK PROMO. JANGAN pernah mengurangi Rp500 rb / menyebut harga setelah diskon.\n"
+              . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
             : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
               . "   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Untuk saat ini belum ada promo aktif kak, harga sesuai standar klinik.\"";
