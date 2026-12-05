@@ -99,6 +99,11 @@ class TelegramController extends Controller
             return;
         }
 
+        // Persetujuan kalender sebagian: reviewer balas nomor (mis. "3" / "1,3") (dr. Yoga 2026-12-05).
+        if (isset($msg['text']) && $this->pilihNomorKalender($chatId, $msg)) {
+            return;
+        }
+
         // Bukti transaksi pengeluaran: reviewer REPLY prompt bukti dgn foto/PDF (dr. Yoga 2026-11-29).
         if (isset($msg['reply_to_message']['message_id']) && $this->simpanBuktiPengeluaran($chatId, $msg)) {
             return;
@@ -404,6 +409,46 @@ class TelegramController extends Controller
      * Tombol Approve / Disapprove untuk penulisan Google Calendar (dr. Yoga 2026-11-11).
      * Hanya mengubah status; isi event tetap di hermes-vps yang mengeksekusi ≤1 menit.
      */
+    /** Balasan angka ke pesan persetujuan kalender → status pilih:N,M; dieksekusi kal_approval.py proses (VPS). */
+    private function pilihNomorKalender(int $chatId, array $msg): bool
+    {
+        $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
+        $teks = trim((string) $msg['text']);
+        if ($chatId !== $reviewer || !preg_match('/^(no\.?\s*)?\d{1,2}(\s*(,|\.|&|dan|\s)\s*\d{1,2})*$/iu', $teks)) {
+            return false;
+        }
+        $replyId = (int) ($msg['reply_to_message']['message_id'] ?? 0);
+        $q = \DB::table('kalender_approvals');
+        if ($replyId > 0) {
+            $a = $q->where('tg_message_id', $replyId)->first(['id', 'status', 'tg_message_id']);
+            if (!$a) return false;   // reply ke pesan lain → bukan urusan kalender
+        } else {
+            $a = $q->whereIn('status', ['pending', 'rejected', 'notified'])->where('updated_at', '>=', now()->subHours(6))
+                ->orderByDesc('updated_at')->first(['id', 'status', 'tg_message_id']);
+            if (!$a) return false;
+        }
+        if (!in_array($a->status, ['pending', 'rejected', 'notified'], true)) {
+            $this->tg->sendMessage($chatId, "Persetujuan kalender #{$a->id} sudah diproses (status: {$a->status}). Nomor tidak diterapkan.");
+            return true;
+        }
+        preg_match_all('/\d{1,2}/', $teks, $m);
+        $nos = array_values(array_unique(array_map('intval', $m[0])));
+        sort($nos);
+        $st = mb_substr('pilih:' . implode(',', $nos), 0, 16);
+        \DB::table('kalender_approvals')->where('id', $a->id)->update([
+            'status' => $st, 'decided_at' => now(), 'decided_by_chat_id' => $chatId, 'updated_at' => now(),
+        ]);
+        Log::info('KAL_PILIH', ['id' => $a->id, 'nos' => $nos]);
+        if ($a->tg_message_id) {
+            $this->tg->editMessageReplyMarkup($chatId, (int) $a->tg_message_id, ['inline_keyboard' => [[
+                ['text' => '⏳ No. ' . implode(',', $nos) . ' sedang dimasukkan…', 'callback_data' => 'kal_done:' . $a->id],
+            ]]]);
+        }
+        $this->tg->sendMessage($chatId, "👍 Kalender #{$a->id}: no. " . implode(', ', $nos) . " dimasukkan ±1 menit lagi.",
+            ['reply_to_message_id' => (int) ($msg['message_id'] ?? 0)]);
+        return true;
+    }
+
     private function handleKalenderApprove(string $callbackId, int $chatId, int $messageId, string $aksi, int $id): void
     {
         $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
