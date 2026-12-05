@@ -85,6 +85,12 @@ class TelegramController extends Controller
 
         $tgUser = $this->touchUser($chatId, $msg['from'] ?? []);
 
+        // Reviewer sedang diminta alasan Reject PERMINTAAN EDIT TRANSAKSI (staf) → teks / foto(+caption) = alasannya.
+        $pendingEtr = \Cache::get('etr_alasan:' . $chatId);
+        if ($pendingEtr && $this->simpanAlasanTolakEtr($chatId, (array) $pendingEtr, $msg)) {
+            return;
+        }
+
         // Reviewer sedang diminta alasan disapprove EDIT TRANSAKSI → pesan ini = alasannya.
         $pendingTrx = \Cache::get('trx_alasan:' . $chatId);
         if ($pendingTrx && isset($msg['text']) && !str_starts_with(trim((string) $msg['text']), '/')) {
@@ -574,6 +580,127 @@ class TelegramController extends Controller
         return true;
     }
 
+    private function etrTombol(int $id, string $keadaan): array
+    {
+        $jam = now()->timezone('Asia/Jakarta')->format('d/m H:i');
+        return ['inline_keyboard' => [match ($keadaan) {
+            'approved' => [['text' => '✅ APPROVED ' . $jam . ' — menunggu diterapkan', 'callback_data' => 'etr_done:' . $id]],
+            'applied'  => [['text' => '✅ Sudah diterapkan ' . $jam, 'callback_data' => 'etr_done:' . $id]],
+            default    => [['text' => '❌ REJECTED ' . $jam, 'callback_data' => 'etr_done:' . $id]],
+        }]];
+    }
+
+    /**
+     * Approve / Reject Permintaan Edit Transaksi staf (dikirim kezia: EditTransactionRequestTelegram).
+     * Approve (status 1) = hanya menandai approved_at; penerapan data oleh proses eksternal (etr:tandai-diterapkan).
+     * Approve (status 2, staf sudah mengerjakan) = langsung Selesai. Reject = status 4 + alasan (+foto); staf dikabari kezia (etr:kabari-staf).
+     */
+    private function handleEtr(string $callbackId, int $chatId, int $messageId, string $aksi, int $id): void
+    {
+        $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
+        if ($chatId !== $reviewer) {
+            $this->tg->answerCallbackQuery($callbackId, 'Tidak diizinkan.', true);
+            Log::warning('ETR_DITOLAK_BUKAN_REVIEWER', ['chat_id' => $chatId, 'id' => $id]);
+            return;
+        }
+        $r = \DB::table('edit_transaction_requests')->where('id', $id)->first();
+        if (!$r) {
+            $this->tg->answerCallbackQuery($callbackId, 'Permintaan tidak ditemukan.', true);
+            return;
+        }
+        $status = (int) $r->status_id;
+        if ($aksi === 'done' || !in_array($status, [1, 2], true) || ($r->approved_at && $status === 1)) {
+            $label = $status === 3 ? 'Sudah selesai' : ($status === 4 ? 'Sudah ditolak'
+                : ($r->approved_at ? 'Sudah di-approve, menunggu diterapkan' : 'Belum diputuskan'));
+            $this->tg->answerCallbackQuery($callbackId, $label);
+            return;
+        }
+        if ($aksi === 'no') {
+            if (\Cache::get('trx_alasan:' . $chatId) || \Cache::get('rjk_alasan:' . $chatId)) {
+                $this->tg->answerCallbackQuery($callbackId, 'Selesaikan dulu alasan reject yang lain (atau ketik batal).', true);
+                return;
+            }
+            \Cache::put('etr_alasan:' . $chatId, ['id' => $id, 'message_id' => $messageId, 'image' => null], now()->addHour());
+            $this->tg->answerCallbackQuery($callbackId, 'Tulis alasan reject');
+            $this->tg->sendMessage($chatId, "✍️ Reject permintaan edit transaksi #{$id}.\n\n"
+                . 'Tulis alasan reject (boleh kirim foto dengan caption alasan). Ketik batal untuk membatalkan.',
+                ['reply_markup' => ['force_reply' => true, 'input_field_placeholder' => 'Alasan reject…']]);
+            return;
+        }
+        // Approve
+        if ($status === 2) {
+            $n = \DB::table('edit_transaction_requests')->where('id', $id)->where('status_id', 2)->update([
+                'status_id' => 3, 'approved_at' => now(), 'approved_by_chat_id' => $chatId, 'applied_at' => now(),
+                'applied_note' => 'diverifikasi via Telegram', 'updated_at' => now(),
+            ]);
+            Log::info('ETR_APPROVED_VERIFIKASI', ['id' => $id, 'chat_id' => $chatId, 'n' => $n]);
+            $this->tg->answerCallbackQuery($callbackId, $n ? 'Disetujui & diverifikasi ✅' : 'Status sudah berubah.');
+            if ($n && $messageId > 0) $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->etrTombol($id, 'applied'));
+            return;
+        }
+        $n = \DB::table('edit_transaction_requests')->where('id', $id)->where('status_id', 1)->whereNull('approved_at')->update([
+            'approved_at' => now(), 'approved_by_chat_id' => $chatId, 'updated_at' => now(),
+        ]);
+        Log::info('ETR_APPROVED', ['id' => $id, 'chat_id' => $chatId, 'n' => $n]);
+        $this->tg->answerCallbackQuery($callbackId, $n ? 'Disetujui ✅ — menunggu diterapkan' : 'Status sudah berubah.');
+        if ($n && $messageId > 0) $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->etrTombol($id, 'approved'));
+    }
+
+    /** Balasan alasan reject (teks, atau foto + caption). Return true bila pesan ini ditangani. */
+    private function simpanAlasanTolakEtr(int $chatId, array $pending, array $msg): bool
+    {
+        $id = (int) ($pending['id'] ?? 0);
+        $messageId = (int) ($pending['message_id'] ?? 0);
+        $teks = trim((string) ($msg['text'] ?? $msg['caption'] ?? ''));
+        $adaFoto = !empty($msg['photo']);
+        if ($teks !== '' && str_starts_with($teks, '/')) return false;
+        if (!$adaFoto && $teks === '') return false;   // stiker/dokumen dsb → bukan urusan reject
+        if (!$adaFoto && in_array(mb_strtolower($teks), ['batal', 'cancel', 'batalkan'], true)) {
+            \Cache::forget('etr_alasan:' . $chatId);
+            $this->tg->sendMessage($chatId, 'Reject dibatalkan. Permintaan masih menunggu keputusan.');
+            return true;
+        }
+        $image = $pending['image'] ?? null;
+        if ($adaFoto) {
+            try {
+                $largest = end($msg['photo']);
+                $url = $this->tg->fileDownloadUrl((string) ($largest['file_id'] ?? ''));
+                $isi = $url ? @file_get_contents($url) : false;
+                if ($isi === false) throw new \RuntimeException('download gagal');
+                $ext = strtolower(pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION) ?: 'jpg');
+                // format sama dgn EditTransactionRequestController::declineStore (uploadFile): s3, edit_transaction_declined/decline_<id>_<time>_<rand>.<ext>
+                $image = 'edit_transaction_declined/decline_' . $id . '_' . time() . '_' . \Illuminate\Support\Str::random(10) . '.' . $ext;
+                \Storage::disk('s3')->put($image, $isi);
+            } catch (\Throwable $e) {
+                Log::error('ETR_FOTO_GAGAL', ['id' => $id, 'error' => $e->getMessage()]);
+                $this->tg->sendMessage($chatId, '⚠️ Foto gagal disimpan, kirim ulang fotonya (atau tulis alasan saja).');
+                return true;
+            }
+            if ($teks === '') {
+                \Cache::put('etr_alasan:' . $chatId, ['id' => $id, 'message_id' => $messageId, 'image' => $image], now()->addHour());
+                $this->tg->sendMessage($chatId, '📎 Foto tersimpan. Sekarang tulis alasan reject (teks), atau ketik batal.');
+                return true;
+            }
+        }
+        if (mb_strlen($teks) < 3) {
+            $this->tg->sendMessage($chatId, 'Alasannya terlalu pendek. Tulis alasan reject, atau ketik batal.');
+            return true;
+        }
+        \Cache::forget('etr_alasan:' . $chatId);
+        $n = \DB::table('edit_transaction_requests')->where('id', $id)->whereIn('status_id', [1, 2])->whereNull('approved_at')->update([
+            'status_id' => 4, 'decline_reason' => mb_substr($teks, 0, 2000), 'decline_image_path' => $image,
+            'rejected_at' => now(), 'rejected_by_chat_id' => $chatId, 'updated_at' => now(),
+        ]);
+        Log::info('ETR_REJECTED', ['id' => $id, 'chat_id' => $chatId, 'n' => $n, 'foto' => (bool) $image]);
+        if (!$n) {
+            $this->tg->sendMessage($chatId, "Permintaan #{$id} sudah tidak menunggu keputusan, alasan tidak disimpan.");
+            return true;
+        }
+        if ($messageId > 0) $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->etrTombol($id, 'rejected'));
+        $this->tg->sendMessage($chatId, "❌ Permintaan edit transaksi #{$id} ditolak. Alasan dikirim ke staf pengaju dalam ±1 menit.");
+        return true;
+    }
+
     private function simpanAlasanTolakTransaksi(int $chatId, array $pending, string $alasan): void
     {
         $id = (int) ($pending['id'] ?? 0);
@@ -836,6 +963,12 @@ class TelegramController extends Controller
         // Pengeluaran dari email: Klinik / Bukan (dr. Yoga 2026-11-29). Eksekusi oleh hermes-vps (~/bin/pgl_approval.py).
         if (preg_match('/^pgl_(ok|no|done):(\d+)$/', $data, $m)) {
             $this->handlePengeluaranApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
+            return;
+        }
+
+        // Permintaan Edit Transaksi dari staf (edit_transaction_requests) — dr. Yoga 2026-12-05.
+        if (preg_match('/^etr_(ok|no|done):(\d+)$/', $data, $m)) {
+            $this->handleEtr($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
             return;
         }
 
