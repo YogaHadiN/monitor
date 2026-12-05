@@ -1511,8 +1511,12 @@ class SunatBotEngine
         if ($bbJawab !== null && is_numeric($bbJawab)) {
             $bbJawab = (string) ((fmod((float) $bbJawab, 1.0) == 0) ? (int) $bbJawab : (float) $bbJawab);
         }
+        // Auto-improve 2026-12-06: simpan sisa bulan juga ("10 tahun 2 bulan").
+        $usiaSisaBln = $ambil([$session->getData('booking_usia_anak') !== null && $session->getData('booking_usia_anak') !== ''
+            ? 'booking_usia_anak_bulan_sisa' : 'usia_anak_bulan_sisa']);
+        $usiaSisaTxt = ($usiaSat === 'tahun' && is_numeric($usiaSisaBln) && (int) $usiaSisaBln > 0) ? ' ' . (int) $usiaSisaBln . ' bulan' : '';
         $jawaban = [
-            'usia'              => $usiaVal !== null ? (is_numeric($usiaVal) ? $usiaVal . ' ' . $usiaSat : $usiaVal) : null,
+            'usia'              => $usiaVal !== null ? (is_numeric($usiaVal) ? $usiaVal . ' ' . $usiaSat . $usiaSisaTxt : $usiaVal) : null,
             'berat_badan'       => $bbJawab,
             'nama_orang_tua'    => $ambil(['nama_orang_tua']),
             'domisili'          => $ambil(['domisili']),
@@ -2707,6 +2711,13 @@ class SunatBotEngine
             $bBb = $session->getData('berat_badan_anak');
         }
         $usiaTxt = ($bUsia !== null && $bUsia !== '') ? trim($bUsia . (is_numeric($bUsia) ? ' ' . $bUnit : '')) : '';
+        // Auto-improve 2026-12-06: sisa bulan ("10 tahun 2 bulan") dulu hilang di konfirmasi final.
+        if ($usiaTxt !== '' && is_numeric($bUsia) && $bUnit === 'tahun') {
+            $sisa = $session->getData('booking_usia_anak') !== null && $session->getData('booking_usia_anak') !== ''
+                ? $session->getData('booking_usia_anak_bulan_sisa')
+                : $session->getData('usia_anak_bulan_sisa');
+            if (is_numeric($sisa) && (int) $sisa > 0) $usiaTxt .= ' ' . (int) $sisa . ' bulan';
+        }
         $bbTxt   = '';
         if ($bBb !== null && $bBb !== '' && is_numeric($bBb) && (float) $bBb > 0) {
             $bbTxt = ((fmod((float) $bBb, 1.0) == 0) ? (int) $bBb : $bBb) . ' kg';
