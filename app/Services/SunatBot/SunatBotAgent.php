@@ -668,6 +668,15 @@ class SunatBotAgent
         $today  = \Carbon\Carbon::today('Asia/Jakarta');
         $todayStr   = $today->format('Y-m-d');
         $todayLabel = $today->locale('id')->translatedFormat('l, d F Y');
+        // dr. Yoga 2026-12-05: promo Desember 2026 Rp500 rb (S&K berlaku, detail diinfo pribadi oleh Rona). Otomatis mati 1 Jan 2027.
+        $promoBlok = $todayStr <= '2026-12-31'
+            ? "🎉 PROMO DESEMBER 2026: ADA PROMO Rp 500.000 (potongan Rp 500 ribu), berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku.\n"
+              . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — detail promonya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
+              . "   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
+              . "   - Saat menyebut harga paket, BOLEH tambahkan 1 kalimat: \"Bulan ini ada promo Rp 500 ribu (S&K berlaku, detail diinfo oleh admin Rona).\""
+            : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
+              . "   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.\n"
+              . "   - Kalau customer tanya promo/diskon → jawab: \"Untuk saat ini belum ada promo aktif kak, harga sesuai standar klinik.\"";
 
         // Cutoff 2026-10-01 Asia/Jakarta: link redirect ke klinik utama
         // switch dari WA → Telegram bot (WA di-cutoff 2026-09-30 22:00
@@ -795,9 +804,7 @@ Kapan sebutkan link ini:
    ✓ Obat + edukasi pasca sunat
    ✓ Pengawasan dokter via WhatsApp sampai sembuh
 
-🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.
-   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.
-   - Kalau customer tanya promo/diskon → jawab: "Untuk saat ini belum ada promo aktif kak, harga sesuai standar klinik."
+{$promoBlok}
 
 ⭐ KASUS KHUSUS (WAJIB escalate ke admin, JANGAN langsung quote/booking):
    - ADHD / autisme / ASD / hiperaktif / berkebutuhan khusus
