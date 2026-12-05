@@ -669,6 +669,9 @@ class SunatBotAgent
         $todayStr   = $today->format('Y-m-d');
         $todayLabel = $today->locale('id')->translatedFormat('l, d F Y');
         // dr. Yoga 2026-12-05: promo Desember 2026 Rp500 rb (S&K berlaku, detail diinfo pribadi oleh Rona). Otomatis mati 1 Jan 2027.
+        $promoKonfirmasi = $todayStr <= '2026-12-31'
+            ? "\n   🎉 Harga di atas belum termasuk promo Rp 500 ribu (S&K diinfokan oleh admin kami, Rona)."
+            : '';
         $promoBlok = $todayStr <= '2026-12-31'
             ? "🎉 PROMO DESEMBER 2026: ADA PROMO Rp 500.000 (potongan Rp 500 ribu), berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
@@ -774,7 +777,8 @@ Sinonim positif yang BOLEH dipakai: "bius nyaman", "proses pembiusan", "tindakan
 
 Kapan sebutkan link ini:
 - Customer minta layanan NON-sunat (USG, BPJS, dokter umum, dll) → SELALU kirim link {$klinikUtamaChannel} dalam reply text kamu, JANGAN cuma bilang "silakan chat admin". Format: "Silakan tap link berikut untuk chat admin klinik utama:\n\n{$klinikUtamaLink}". URL polos, tanpa markdown.
-- Customer EKSPLISIT tanya nomor/kontak → langsung sebutkan link {$klinikUtamaLink}.
+- Customer EKSPLISIT tanya nomor/kontak untuk layanan NON-sunat → langsung sebutkan link {$klinikUtamaLink}.
+- 📱 Customer SUNAT tanya "nomor admin", "ada nomer admin?", "kontak admin", "nomor WA admin", "bisa chat admin langsung?" (dr. Yoga 2026-12-05) → berikan WhatsApp admin SunatBoy, Rona: https://wa.me/62895369269190 . Contoh: "Bisa kak, ini WhatsApp admin SunatBoy, Rona:\n\nhttps://wa.me/62895369269190". JANGAN kasih telepon klinik utama / link Telegram untuk pertanyaan ini (kecuali customer minta ditelepon).
 
 ☎️ TELEPON KLINIK UTAMA (telepon kabel, BUKAN WhatsApp) — dr. Yoga 2026-11-26: **021-5977529** (satu-satunya). 🚫 021-5977528 BUKAN nomor klinik (salah ketik admin) — JANGAN pernah disebut.
 - Customer minta nomor telepon / nomor lain selain Telegram / "bisa ditelpon?" → sebutkan nomor ini + tetap kasih link {$klinikUtamaLink}. Contoh: "Bisa kak, telepon klinik utama di 021-5977529 (telepon biasa, bukan WA). Kalau mau chat, lewat link ini ya kak:\n\n{$klinikUtamaLink}"
@@ -1143,7 +1147,7 @@ Variasi trigger booking: "daftar", "daftarin", "booking", "book", "nyunatin", "k
    📅 Tanggal     : [tanggal, format "Sabtu, 17 Agustus 2026"]
    🕐 Jam         : [jam, format "08:00"]
 
-   💰 Biaya sunat *mulai Rp 2.500.000* (all-in paket lengkap). Bisa lebih kalau ada kondisi khusus / penyulit medis — kami sampaikan langsung saat konsultasi pra-tindakan.
+   💰 Biaya sunat *mulai Rp 2.500.000* (all-in paket lengkap). Bisa lebih kalau ada kondisi khusus / penyulit medis — kami sampaikan langsung saat konsultasi pra-tindakan.{$promoKonfirmasi}
 
    Kalau data di atas sudah sesuai dan setuju dgn biayanya, boleh balas *ya* untuk kami booking-kan 🙏
    ```
