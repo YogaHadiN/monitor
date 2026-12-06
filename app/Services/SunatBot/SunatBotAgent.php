@@ -3744,6 +3744,11 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     {
         if (\Carbon\Carbon::today('Asia/Jakarta')->toDateString() > '2026-12-31' || $replies === []) return $replies;
         $semua = implode("\n", array_map(fn($b) => (string) ($b['text'] ?? ''), $replies));
+        $msg = mb_strtolower((string) ($this->currentUserMessage ?? ''));
+        if (preg_match('/500\s*(rb|ribu|k|\.000)?/', $msg) && preg_match('/termasuk|semua|harga|cuma|hanya|biaya|all|total|bayar/', $msg) && stripos($semua, 'potongan') === false) {
+            array_unshift($replies, ['text' => "Mohon maaf kak, maksudnya *potongan harga Rp 500 ribu* dari harga paket ya — bukan harga sunatnya 500 ribu 🙏 Harga paket mulai Rp 2.500.000 (all-in), lalu dapat potongan promo Rp 500 ribu. Syarat & ketentuan diinfokan langsung oleh admin kami, Rona.", 'media' => null]);
+            return $replies;
+        }
         $sebutHarga = (bool) preg_match('/(2\.500\.000|3\.500\.000|2,5 ?jt|3,5 ?jt|2\.5 ?jt|3\.5 ?jt)/i', $semua);
         if (!$sebutHarga || stripos($semua, 'potongan') !== false) return $replies;
         $replies[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
