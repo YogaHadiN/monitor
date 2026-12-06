@@ -2978,6 +2978,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         [$_, $quote] = $this->toolGetIntentResponse($quoteSlug);
         $bubbles = array_merge($bubbles, $quote);
+        // dr. Yoga 2026-12-06: promo Desember 2026 Rp500 rb, harga di atas belum termasuk promo (otomatis mati 1 Jan 2027).
+        if (\Carbon\Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31' && $quoteSlug !== 'quote_harga_paket_promo') {
+            $bubbles[] = ['text' => "🎉 Bulan ini ada *promo Rp 500 ribu* kak! Harga di atas *belum termasuk promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
+        }
 
         // 5b. Diskon rombongan — kalau jumlah_anak ≥ 2 DAN bukan dewasa
         //     (paket dewasa tidak ada diskon rombongan). Angka:
