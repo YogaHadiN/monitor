@@ -384,6 +384,17 @@ class SunatBotAgent
                     }
                     $userMsgHasNonSunat = false;
                     foreach ($nonSunatKw as $kw) { if (str_contains($userMsg, $kw)) { $userMsgHasNonSunat = true; break; } }
+                    // 2026-12-07 auto-improve: kasus …0125 "pendaftaran jatielok saat ini
+                    // masih bisa pake WA kah?" (pendaftaran klinik umum, tanpa kata sunat)
+                    // → redirect di-block, bot kirim foto+alamat+maps 7 bubble.
+                    // Daftar/antrian + klinik/jati elok tanpa kata sunat & belum ada
+                    // data harga/booking sunat = pendaftaran klinik utama.
+                    if (!$userMsgHasNonSunat && !$this->pesanSebutSunat($userMsg)
+                        && !(bool) $session->getData('booking_started')
+                        && $session->getData('usia_anak') === null
+                        && preg_match('/(daftar|pendaftaran|registrasi|antri|antrian).*(jati\s?elok|klinik)|(jati\s?elok|klinik).*(daftar|pendaftaran|registrasi|antri|antrian)/u', $userMsg)) {
+                        $userMsgHasNonSunat = true;
+                    }
                     // 2026-11-27: kasus …4305 — bot baru saja redirect (poli gigi),
                     // lalu customer lanjut "apa ada jadwal hari ini?" (masih soal
                     // gigi, tanpa kata sunat). Follow-up topik non-sunat boleh
@@ -1175,6 +1186,7 @@ Variasi trigger booking: "daftar", "daftarin", "booking", "book", "nyunatin", "k
     Engine populate semua → langsung INSERT jadwal_sunats, customer dapat konfirmasi sukses.
   - JANGAN call dgn args kosong kalau customer sudah kasih info — itu bug, customer harus ulang ngetik.
 - `redirect_ke_klinik_utama` → customer EKSPLISIT sebut layanan non-sunat: USG, kandungan, hamil, lab, cek darah, dokter umum, gigi, kulit, vaksin, imunisasi, mobile jkn, jkn (tanpa "sunat"), kontrol obat. Termasuk "daftar USG" / "daftar lab" / "daftar dokter umum" — semua redirect, BUKAN booking_flow.
+  ➡️ Customer tanya PENDAFTARAN/ANTRIAN KLINIK secara umum TANPA kata sunat (mis. "pendaftaran jatielok masih bisa lewat WA?", "daftar ke klinik lewat mana?") = pendaftaran klinik utama → `redirect_ke_klinik_utama`. JANGAN kirim pertanyaan_lokasi (alamat/maps) — customer tidak tanya lokasi.
   🚫 **DILARANG redirect kalau customer tanya HARGA/BIAYA/BERAPA/BRP/PL** — itu HARGA flow sunat, bukan non-sunat. Contoh salah: reason="tanya harga sunat" → JANGAN redirect, pakai save_harga_data. Customer di SunatBot default context = sunat, "brp y kak"/"berapa"/"biaya" = tanya harga sunat.
 - `save_lead_sunat` → simpan nama + alamat customer di awal conversation sunat (bukan harga/booking). Skip kalau pertanyaan pertama sudah HARGA (biar HARGA flow yg collect).
 
