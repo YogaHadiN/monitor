@@ -608,6 +608,7 @@ class SunatBotAgent
         // meski prompt sudah instruksikan pakai /tg redirect. Rewrite
         // paksa supaya click tracking konsisten.
         $replies = $this->rewriteTelegramLinks($replies);
+        $replies = $this->tambahInfoPromoDesember($replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -675,7 +676,7 @@ class SunatBotAgent
         $promoBlok = $todayStr <= '2026-12-31'
             ? "🎉 PROMO DESEMBER 2026: ADA PROMO POTONGAN HARGA (DISKON) Rp 500.000 dari harga paket, berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku. INI BUKAN HARGA PAKET Rp 500 ribu — selalu sebut 'potongan/diskon Rp 500 ribu'.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo potongan harga Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
-              . "   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
+              . "   - Kalau customer tanya \"500 ribu sudah termasuk semua?\" / mengira harganya 500 ribu → luruskan: \"Mohon maaf kak, maksudnya *potongan harga* Rp 500 ribu dari harga paket (mulai Rp 2.500.000), bukan harga sunatnya 500 ribu. Harga paket sudah all-in ya kak.\"\n   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
               . "   - HARGA YANG KAMU SEBUT = HARGA NORMAL, BELUM TERMASUK PROMO. JANGAN pernah mengurangi Rp500 rb / menyebut harga setelah diskon.\n"
               . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
             : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
@@ -3733,5 +3734,19 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'signal'   => null,
             'escalate' => false,
         ];
+    }
+
+    /**
+     * dr. Yoga 2026-12-06: selama Desember 2026, setiap balasan yang menyebut harga paket
+     * (2.500.000 / 3.500.000) wajib diikuti info promo POTONGAN Rp 500 rb (bukan harga 500 rb).
+     */
+    private function tambahInfoPromoDesember(array $replies): array
+    {
+        if (\Carbon\Carbon::today('Asia/Jakarta')->toDateString() > '2026-12-31' || $replies === []) return $replies;
+        $semua = implode("\n", array_map(fn($b) => (string) ($b['text'] ?? ''), $replies));
+        $sebutHarga = (bool) preg_match('/(2\.500\.000|3\.500\.000|2,5 ?jt|3,5 ?jt|2\.5 ?jt|3\.5 ?jt)/i', $semua);
+        if (!$sebutHarga || stripos($semua, 'potongan') !== false) return $replies;
+        $replies[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
+        return $replies;
     }
 }
