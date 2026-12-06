@@ -670,14 +670,14 @@ class SunatBotAgent
         $todayLabel = $today->locale('id')->translatedFormat('l, d F Y');
         // dr. Yoga 2026-12-05: promo Desember 2026 Rp500 rb (S&K berlaku, detail diinfo pribadi oleh Rona). Otomatis mati 1 Jan 2027.
         $promoKonfirmasi = $todayStr <= '2026-12-31'
-            ? "\n   🎉 Harga di atas belum termasuk promo Rp 500 ribu (S&K diinfokan oleh admin kami, Rona)."
+            ? "\n   🎉 Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K diinfokan oleh admin kami, Rona)."
             : '';
         $promoBlok = $todayStr <= '2026-12-31'
-            ? "🎉 PROMO DESEMBER 2026: ADA PROMO Rp 500.000 (potongan Rp 500 ribu), berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku.\n"
-              . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
+            ? "🎉 PROMO DESEMBER 2026: ADA PROMO POTONGAN HARGA (DISKON) Rp 500.000 dari harga paket, berlaku s.d. 31 Desember 2026. Syarat & ketentuan berlaku. INI BUKAN HARGA PAKET Rp 500 ribu — selalu sebut 'potongan/diskon Rp 500 ribu'.\n"
+              . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo potongan harga Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
               . "   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
               . "   - HARGA YANG KAMU SEBUT = HARGA NORMAL, BELUM TERMASUK PROMO. JANGAN pernah mengurangi Rp500 rb / menyebut harga setelah diskon.\n"
-              . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
+              . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
             : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
               . "   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Untuk saat ini belum ada promo aktif kak, harga sesuai standar klinik.\"";
@@ -2980,7 +2980,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $bubbles = array_merge($bubbles, $quote);
         // dr. Yoga 2026-12-06: promo Desember 2026 Rp500 rb, harga di atas belum termasuk promo (otomatis mati 1 Jan 2027).
         if (\Carbon\Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31' && $quoteSlug !== 'quote_harga_paket_promo') {
-            $bubbles[] = ['text' => "🎉 Bulan ini ada *promo Rp 500 ribu* kak! Harga di atas *belum termasuk promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
+            $bubbles[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
         }
 
         // 5b. Diskon rombongan — kalau jumlah_anak ≥ 2 DAN bukan dewasa
