@@ -696,6 +696,19 @@ class WablasController extends Controller
             // cukup diarsip sbg chat admin (atau dialihkan ke Telegram bila mau daftar). Hentikan
             // alur bot lama supaya tidak membuat balasan otomatis yg tidak terkirim & mengacaukan chat.
             if ($kanalWa && waCutoffActive() && !$this->skipMessageLog && !$dalamChatSunat) {
+                // dr. Yoga 2026-12-07: pasien balas "akhiri" (dari footer balasan admin) = chat selesai,
+                // tidak perlu dibalas staf → tandai semua pesan nomor ini sudah dibalas, tanpa auto-reply.
+                $pesanAkhiri = mb_strtolower(trim(preg_replace('/[^\pL\s]/u', '', (string) $this->message)));
+                if (in_array($pesanAkhiri, ['akhiri', 'ahiri', 'akhri', 'akhiri chat'], true)) {
+                    Message::where('no_telp', $this->no_telp)->where('sudah_dibalas', 0)->update(['sudah_dibalas' => 1]);
+                    Log::info('WA_INBOUND_AKHIRI', ['phone' => $this->no_telp]);
+                    try {
+                        event(new \App\Events\RefreshDiscussion($this->no_telp));
+                        event(new \App\Events\RefreshChat());
+                    } catch (\Throwable $e) {
+                    }
+                    return null;
+                }
                 Log::info('WA_INBOUND_CHAT_ADMIN', [
                     'phone' => $this->no_telp, 'niat_daftar' => $niatDaftar,
                     'message_id' => optional($this->inbound_message)->id,
