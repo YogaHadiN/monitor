@@ -620,6 +620,7 @@ class SunatBotAgent
         // paksa supaya click tracking konsisten.
         $replies = $this->rewriteTelegramLinks($replies);
         $replies = $this->tambahInfoPromoDesember($replies);
+        [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -629,7 +630,7 @@ class SunatBotAgent
             // escalate juga dianggap "handled" — engine harus route
             // ke escalate() (handoff admin), BUKAN fall-through ke
             // classifier (yg bisa return 0 replies → bot silent).
-            'handled'  => $replies !== [] || $signal !== null || $escalate,
+            'handled'  => $replies !== [] || $diamDobel || $signal !== null || $escalate,
             'replies'  => $replies,
             'signal'   => $signal,
             'escalate' => $escalate,
@@ -3765,5 +3766,76 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if (!$sebutHarga || stripos($semua, 'potongan') !== false) return $replies;
         $replies[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
         return $replies;
+    }
+
+    /**
+     * Review chat 2026-12-07 (62831…8728): 3 pesan customer beruntun di-flush debounce 2x
+     * + customer tanya "daftar harga" lagi → blok harga 4 bubble terkirim IDENTIK 3x dlm
+     * 20 detik, lalu customer diam. Guard: bubble teks yang PERSIS sama dgn bubble bot
+     * <=10 menit terakhir dibuang. Kalau semua dobel: diam bila customer belum kirim apa pun
+     * setelah jawaban itu (balapan debounce), atau 1 bubble ringkas kalau isinya harga.
+     * Return [replies, diam].
+     */
+    private function buangBubbleDobel(BotSession $session, array $replies): array
+    {
+        if ($replies === []) return [$replies, false];
+        $phone = (string) ($session->no_telp ?? '');
+        if ($phone === '') return [$replies, false];
+        try {
+            $rows = \App\Models\Message::where('no_telp', $phone)
+                ->where('chat_sunat', 1)
+                ->where('created_at', '>=', Carbon::now()->subMinutes(10))
+                ->orderBy('id')
+                ->get(['id', 'message', 'sending']);
+        } catch (\Throwable $e) {
+            return [$replies, false];
+        }
+        $norm = fn ($t) => trim((string) preg_replace('/\s+/u', ' ', mb_strtolower(str_replace(['*', '_', '~'], '', (string) $t))));
+        $terkirim = [];
+        $lastInbound = 0;
+        foreach ($rows as $r) {
+            if ((int) $r->sending === 1) {
+                $n = $norm($r->message);
+                if ($n !== '') $terkirim[$n] = (int) $r->id;
+            } else {
+                $lastInbound = max($lastInbound, (int) $r->id);
+            }
+        }
+        if ($terkirim === []) return [$replies, false];
+
+        $sisa = [];
+        $dibuang = [];
+        $maxIdDobel = 0;
+        foreach ($replies as $b) {
+            $n = $norm($b['text'] ?? '');
+            if (empty($b['media']) && $n !== '' && isset($terkirim[$n])) {
+                $dibuang[] = $n;
+                $maxIdDobel = max($maxIdDobel, $terkirim[$n]);
+                continue;
+            }
+            $sisa[] = $b;
+        }
+        if ($dibuang === []) return [$replies, false];
+
+        Log::info('SUNAT_BOT_AGENT_DROP_DUPLICATE', [
+            'phone'   => $phone,
+            'dibuang' => count($dibuang),
+            'sisa'    => count($sisa),
+        ]);
+        if ($sisa !== []) return [$sisa, false];
+
+        // Belum ada pesan customer baru sejak jawaban identik itu → jawaban sudah cukup.
+        if ($lastInbound < $maxIdDobel) return [[], true];
+
+        $soalHarga = (bool) preg_grep('/2\.500\.000|3\.500\.000/', $dibuang);
+        if (!$soalHarga) return [$replies, false]; // bukan harga: biarkan apa adanya
+
+        $promo = Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31'
+            ? ' (belum dipotong promo Rp 500 ribu bulan ini)'
+            : '';
+        return [[[
+            'text'  => "Daftar harganya sudah saya kirim di atas ya kak 🙏 Anak *Rp 2.500.000*, dewasa/postur gemuk *Rp 3.500.000*{$promo}. Kalau boleh tahu usia dan postur anaknya bagaimana kak? Biar saya hitungkan pastinya 🙏",
+            'media' => null,
+        ]], false];
     }
 }
