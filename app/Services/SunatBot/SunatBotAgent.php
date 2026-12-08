@@ -621,6 +621,7 @@ class SunatBotAgent
         $replies = $this->rewriteTelegramLinks($replies);
         $replies = $this->tambahInfoPromoDesember($replies);
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
+        $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -1031,6 +1032,7 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    - Belum ada postur_tubuh → "Postur anaknya gemuk atau tidak gemuk kak?"
    - Belum ada riwayat_kesehatan → "Ada riwayat kesehatan khusus seperti jantung, autisme, kelainan pembekuan darah, atau lainnya kak?"
    🚫 Pertanyaan nama MAX 1x per turn: kalau di turn ini sudah terkirim intro Rona ("Boleh tahu, dengan siapa Rona sedang berkomunikasi...") atau bubble lain yg sudah tanya nama, JANGAN tambah bubble "Kalo boleh tau dengan kakak siapa ya?" lagi — dobel tanya nama dlm 1 burst (kasus 62812…3167, 2026-11-28).
+   🔁 **Data dari sesi sebelumnya (mis. setelah handoff admin, sesi baru kosong):** SEBELUM tanya field apa pun, baca history chat. Kalau customer SUDAH pernah menjawab (usia mis. "umur 41", nama, postur "gemuk", berat/tinggi, riwayat "gak ada") → WAJIB `save_harga_data` dgn nilai itu dulu, JANGAN tanya ulang. Customer dewasa (≥17 th / sebut umurnya sendiri) → jangan sebut "anaknya", pakai "kakak" (kasus 62858…3735, 2026-12-08: sudah jawab 41 th & gemuk, sesi baru tanya "usia anaknya?" 2x).
    🚫 JANGAN tanya domisili di flow harga — bukan field wajib. Kalau customer volunteer ("Saya dari Depok"), save via save_harga_data(domisili=...) tapi tidak usah dorong.
 
    💰 **Diskon rombongan** (otomatis, JANGAN sebut manual): >1 anak → save `jumlah_anak`. Default 1 kalau tidak sebut. 🚫 JANGAN tanya proaktif. Deteksi multi: "2 anak"/"kembar"/"adiknya juga"/"3 tahun dan 5 tahun"/"5,8,10 thn"/"berdua".
@@ -3837,5 +3839,55 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'text'  => "Daftar harganya sudah saya kirim di atas ya kak 🙏 Anak *Rp 2.500.000*, dewasa/postur gemuk *Rp 3.500.000*{$promo}. Kalau boleh tahu usia dan postur anaknya bagaimana kak? Biar saya hitungkan pastinya 🙏",
             'media' => null,
         ]], false];
+    }
+
+    /**
+     * Review chat 2026-12-08 (62895…1052): sapaan "Perkenalkan, Rona … dengan siapa Rona
+     * sedang berkomunikasi" (terkirim dari HP sunat, di luar agent) sudah menanyakan nama
+     * di detik yg sama, lalu agent menambah "Kalo boleh tau dengan kakak siapa?" → dobel.
+     * Guard: kalau intro Rona terkirim SETELAH pesan customer terakhir (= balasan utk pesan
+     * ini) dlm 3 menit, buang bubble agent pendek yg isinya cuma tanya nama.
+     */
+    private function buangTanyaNamaSetelahIntroRona(BotSession $session, array $replies): array
+    {
+        if ($replies === []) return $replies;
+        $phone = (string) ($session->no_telp ?? '');
+        if ($phone === '') return $replies;
+        try {
+            $rows = \App\Models\Message::where('no_telp', $phone)
+                ->where('chat_sunat', 1)
+                ->where('created_at', '>=', Carbon::now()->subMinutes(3))
+                ->orderBy('id')
+                ->get(['id', 'message', 'sending']);
+        } catch (\Throwable $e) {
+            return $replies;
+        }
+        $lastInbound = 0;
+        $introId = 0;
+        foreach ($rows as $r) {
+            if ((int) $r->sending === 1) {
+                if (mb_stripos((string) $r->message, 'Rona sedang berkomunikasi') !== false) $introId = (int) $r->id;
+            } else {
+                $lastInbound = max($lastInbound, (int) $r->id);
+            }
+        }
+        if ($introId === 0 || $introId < $lastInbound) return $replies;
+
+        $sisa = [];
+        $dibuang = 0;
+        foreach ($replies as $b) {
+            $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
+            if (empty($b['media']) && $t !== '' && mb_strlen($t) <= 60
+                && preg_match('/(dengan kak(ak)?|nama kak(ak)?)\b.*siapa|^(kalo|kalau|boleh)\b.*nama kak(ak)?/u', $t)) {
+                $dibuang++;
+                continue;
+            }
+            $sisa[] = $b;
+        }
+        if ($dibuang > 0 && $sisa === []) return $replies; // jangan sampai bot diam/fallback
+        if ($dibuang > 0) {
+            Log::info('SUNAT_BOT_AGENT_DROP_TANYA_NAMA_DOBEL', ['phone' => $phone, 'dibuang' => $dibuang]);
+        }
+        return $sisa;
     }
 }
