@@ -619,6 +619,7 @@ class SunatBotAgent
         // meski prompt sudah instruksikan pakai /tg redirect. Rewrite
         // paksa supaya click tracking konsisten.
         $replies = $this->rewriteTelegramLinks($replies);
+        $replies = $this->gantiOpenerHargaTanpaAngka($session, $replies);
         $replies = $this->tambahInfoPromoDesember($replies);
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
@@ -2655,6 +2656,9 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                 'ga gemuk', 'gak gemuk', 'nggak gemuk',
                 'obesitas', 'proporsional', 'kecil', 'besar',
                 'langsing', 'atletis',
+                // Review chat 2026-12-09 (…8808 "postur standar", …4224 "Sedeng"):
+                // jawaban postur sehari-hari ditolak NO_EVIDENCE → bot tanya postur ulang.
+                'standar', 'sedeng', 'rata-rata', 'rata rata', 'gendut', 'berisi',
             ],
             'riwayat_kesehatan' => [
                 'jantung', 'autis', 'autisme', 'autism',
@@ -3889,5 +3893,51 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             Log::info('SUNAT_BOT_AGENT_DROP_TANYA_NAMA_DOBEL', ['phone' => $phone, 'dibuang' => $dibuang]);
         }
         return $sisa;
+    }
+
+    /**
+     * Review chat 2026-12-09 (62831…8808): customer tanya "PL", lalu kasih usia + postur,
+     * tapi agent menjawab opener lama "Untuk biaya sunat tergantung usia dan postur tubuh
+     * anaknya kak." tanpa angka (prompt sudah melarang) → harga tidak pernah terkirim dan
+     * customer pergi. Guard: bubble opener itu tanpa angka di balasan yg sama → ganti dgn
+     * kalimat harga standar (teks yg sama dgn prompt), atau buang kalau harga sudah dikirim
+     * <=60 menit terakhir.
+     */
+    private function gantiOpenerHargaTanpaAngka(BotSession $session, array $replies): array
+    {
+        if ($replies === []) return $replies;
+        $semua = implode("\n", array_map(fn ($b) => (string) ($b['text'] ?? ''), $replies));
+        if (preg_match('/2\.500\.000|3\.500\.000/', $semua)) return $replies;
+        $idx = null;
+        foreach ($replies as $i => $b) {
+            $t = (string) ($b['text'] ?? '');
+            if (empty($b['media']) && mb_strlen($t) <= 120 && preg_match('/tergantung\s+usia\s+dan\s+postur/iu', $t)) {
+                $idx = $i;
+                break;
+            }
+        }
+        if ($idx === null) return $replies;
+
+        $sudahKirim = false;
+        $phone = (string) ($session->no_telp ?? '');
+        if ($phone !== '') {
+            try {
+                $sudahKirim = \App\Models\Message::where('no_telp', $phone)
+                    ->where('chat_sunat', 1)->where('sending', 1)
+                    ->where('created_at', '>=', Carbon::now()->subMinutes(60))
+                    ->where('message', 'like', '%2.500.000%')
+                    ->exists();
+            } catch (\Throwable $e) {
+                $sudahKirim = false;
+            }
+        }
+        Log::info('SUNAT_BOT_AGENT_OPENER_HARGA_TANPA_ANGKA', ['phone' => $phone, 'aksi' => $sudahKirim ? 'buang' : 'ganti']);
+        if ($sudahKirim) {
+            if (count($replies) === 1) return $replies;
+            unset($replies[$idx]);
+            return array_values($replies);
+        }
+        $replies[$idx]['text'] = 'Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*.';
+        return $replies;
     }
 }
