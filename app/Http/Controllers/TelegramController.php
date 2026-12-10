@@ -475,15 +475,19 @@ class TelegramController extends Controller
             $this->tg->answerCallbackQuery($callbackId, $label);
             return;
         }
-        $status = $aksi === 'ok' ? 'approved' : 'rejected';
+        // dr. Yoga 2026-12-10: 🔁 Replace = masukkan jadwal baru + hapus jadwal lama yang bentrok
+        // (dieksekusi kal_approval.py lewat jalur 'pilih' dengan status khusus pilih:ganti).
+        $status = $aksi === 'ok' ? 'approved' : ($aksi === 'rep' ? 'pilih:ganti' : 'rejected');
         \DB::table('kalender_approvals')->where('id', $id)->where('status', 'pending')->update([
             'status' => $status, 'decided_at' => now(), 'decided_by_chat_id' => $chatId, 'updated_at' => now(),
         ]);
         Log::info('KAL_' . strtoupper($status), ['id' => $id]);
-        $this->tg->answerCallbackQuery($callbackId, $status === 'approved' ? 'Disetujui ✅ — diproses ±1 menit' : 'Rejected ❌');
+        $this->tg->answerCallbackQuery($callbackId, $status === 'approved' ? 'Disetujui ✅ — diproses ±1 menit'
+            : ($status === 'pilih:ganti' ? 'Replace 🔁 — diproses ±1 menit' : 'Rejected ❌'));
         if ($messageId > 0) {
             $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
-                ['text' => $status === 'approved' ? '⏳ Disetujui — sedang diproses…' : '❌ REJECTED ' . now()->format('d/m H:i'),
+                ['text' => $status === 'approved' ? '⏳ Disetujui — sedang diproses…'
+                    : ($status === 'pilih:ganti' ? '⏳ Replace — sedang diproses…' : '❌ REJECTED ' . now()->format('d/m H:i')),
                  'callback_data' => 'kal_done:' . $id],
             ]]]);
         }
@@ -955,7 +959,7 @@ class TelegramController extends Controller
         }
 
         // Approval tulis Google Calendar (dr. Yoga 2026-11-11). Eksekusi oleh hermes-vps.
-        if (preg_match('/^kal_(ok|no|done):(\d+)$/', $data, $m)) {
+        if (preg_match('/^kal_(ok|no|done|rep):(\d+)$/', $data, $m)) {
             $this->handleKalenderApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
             return;
         }
