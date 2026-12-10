@@ -88,6 +88,12 @@ class SunatBotAgent
         $this->setContext($session->no_telp ?? null);
         $this->currentUserMessage = $userMessage;
 
+        // dr. Yoga 2026-12-09: customer bilang jauh / mahal → berhenti kumpulkan data,
+        // balas empati + info promo potongan Rp 500 rb + tawarkan admin Rona.
+        if ($empati = $this->balasanKeberatanJauhMahal($session, $userMessage)) {
+            return $empati;
+        }
+
         $apiKey = (string) env('OPENAI_API_KEY', '');
         if ($apiKey === '') {
             Log::warning('SUNAT_BOT_AGENT_NO_KEY', ['phone' => $session->no_telp ?? null]);
@@ -263,6 +269,25 @@ class SunatBotAgent
                         'tool_call_id' => $callId,
                         'content'      => json_encode($toolResult, JSON_UNESCAPED_UNICODE),
                     ];
+                    continue;
+                }
+
+                // dr. Yoga 2026-12-09: alamat+maps (4 bubble) hanya kalau customer tanya lokasi
+                // (kasus …8808 dikirimi alamat tanpa diminta).
+                if ($toolName === 'get_intent_response'
+                    && trim((string) ($args['slug'] ?? '')) === 'pertanyaan_lokasi'
+                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya/u', mb_strtolower((string) $this->currentUserMessage))) {
+                    Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_LOKASI', ['phone' => $session->no_telp]);
+                    $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan lokasi/alamat di pesan ini. JANGAN kirim alamat/maps. Jawab hanya yang ditanya.'];
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
+                    continue;
+                }
+                // dr. Yoga 2026-12-09: ucapan terima kasih/ok bukan alasan redirect ke klinik utama (kasus …3408).
+                if ($toolName === 'redirect_ke_klinik_utama'
+                    && preg_match('/^\W*(ok(e|ey|ay)?|sip|siap|baik|iya|ya|makasih|terima ?kasih|trims|thanks?|thx|tq|noted|mantap|oke deh|ok kak|siap kak)[\s\W]*(kak|ka|dok|min|ya|yaa|banyak)?[\s\W]*$/u', mb_strtolower(trim((string) $this->currentUserMessage)))) {
+                    Log::info('SUNAT_BOT_AGENT_BLOCK_REDIRECT_PLEASANTRY', ['phone' => $session->no_telp]);
+                    $toolResult = ['ok' => false, 'error' => 'Pesan customer hanya ucapan terima kasih/ok. JANGAN redirect. Balas singkat 1 bubble yang ramah (mis. "Sama-sama kak 🙏") atau output kosong.'];
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
                     continue;
                 }
 
@@ -1032,6 +1057,8 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
      ⚠️ Jawaban NON-MEDIS = save "tidak ada": "udah waktunya", "udah gede", "tradisi", "sunnah", "wajib agama", "ga ada alasan", "cuma mau sunat aja". MEDIS = save value asli: fimosis, phimosis, balanitis, nyeri kencing, kulup lengket. 🚫 DILARANG skip save karena jawaban tidak sebut penyakit — WAJIB save sbg "tidak ada".
    - Belum ada postur_tubuh → "Postur anaknya gemuk atau tidak gemuk kak?"
    - Belum ada riwayat_kesehatan → "Ada riwayat kesehatan khusus seperti jantung, autisme, kelainan pembekuan darah, atau lainnya kak?"
+   🙋 Nama BOLEH dilewati: tanya nama MAKSIMAL 1x di seluruh percakapan. Kalau customer tidak menjawab nama, JANGAN tanya lagi — lanjut field berikutnya / hitung harga (backend isi nama "Kak").
+   🧩 Kalau customer minta DUA hal sekaligus (mis. "dua2nya" = jadwal DAN harga, "harga & lokasi"), JAWAB KEDUANYA di turn itu (jadwal: sebut hari/jam praktik sunat atau slot kosong; harga: lanjut HARGA flow). Jangan hanya menjawab salah satu.
    🚫 Pertanyaan nama MAX 1x per turn: kalau di turn ini sudah terkirim intro Rona ("Boleh tahu, dengan siapa Rona sedang berkomunikasi...") atau bubble lain yg sudah tanya nama, JANGAN tambah bubble "Kalo boleh tau dengan kakak siapa ya?" lagi — dobel tanya nama dlm 1 burst (kasus 62812…3167, 2026-11-28).
    🔁 **Data dari sesi sebelumnya (mis. setelah handoff admin, sesi baru kosong):** SEBELUM tanya field apa pun, baca history chat. Kalau customer SUDAH pernah menjawab (usia mis. "umur 41", nama, postur "gemuk", berat/tinggi, riwayat "gak ada") → WAJIB `save_harga_data` dgn nilai itu dulu, JANGAN tanya ulang. Customer dewasa (≥17 th / sebut umurnya sendiri) → jangan sebut "anaknya", pakai "kakak" (kasus 62858…3735, 2026-12-08: sudah jawab 41 th & gemuk, sesi baru tanya "usia anaknya?" 2x).
    🚫 JANGAN tanya domisili di flow harga — bukan field wajib. Kalau customer volunteer ("Saya dari Depok"), save via save_harga_data(domisili=...) tapi tidak usah dorong.
@@ -2681,6 +2708,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // repeat kata benda (Kasus 6283825566170 2026-08-28: customer
         // "Gak ada" berkali2 tapi guard reject → agent tanya ulang loop).
         $botAskPatterns = [
+            'nama_orang_tua' => [
+                'dengan kakak siapa', 'dengan siapa', 'nama kakak', 'boleh tahu nama',
+                'boleh tau nama', 'minta nama', 'siapa nama',
+            ],
             'indikasi_khitan' => [
                 'keluhan medis', 'alasan khusus kenapa mau khitan',
                 'alasan khusus mau khitan', 'ada keluhan',
@@ -2889,6 +2920,42 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      *
      * @return array{0:array, 1:array<array>, 2:bool} [result, bubbles, escalate]
      */
+    /**
+     * dr. Yoga 2026-12-09: customer keberatan jarak / biaya → empati, stop kumpulkan data.
+     * Sekali per sesi; kalau sudah pernah dibalas, biarkan agent normal.
+     */
+    private function balasanKeberatanJauhMahal(BotSession $session, string $userMessage): ?array
+    {
+        $m = mb_strtolower($userMessage);
+        if ($session->getData('_keberatan_dibalas')) return null;
+        $jauh  = preg_match('/\b(ke)?jauh(an)?\b|kejauhan|jauh banget|jauh bgt|jaraknya jauh/u', $m);
+        $mahal = preg_match('/\b(ke)?mahal(an)?\b|mahal banget|mahal bgt|kemahalan|budget(nya)? (ga|gak|tidak|kurang|belum|blm)|dana(nya)? (ga|gak|tidak|kurang|belum)|ga ada dana|gak ada dana|belum ada dana|ga sanggup|gak sanggup|tidak sanggup|belum sanggup|kurang terjangkau/u', $m);
+        if (!$jauh && !$mahal) return null;
+        // "jauh lebih ..." / "tidak mahal" bukan keberatan
+        if (preg_match('/jauh lebih|gak mahal|ga mahal|tidak mahal|nggak mahal|ngga mahal|tidak jauh|gak jauh|ga jauh|nggak jauh/u', $m)) return null;
+        // pertanyaan ("jauh ga dari BSD?", "mahal gak?", "seberapa jauh") bukan keberatan → biar agent jawab
+        if (preg_match('/(jauh|mahal)(nya)?\s*(ga|gak|nggak|ngga|enggak|engga|tidak|kah|ya\?|dari)\b|seberapa (jauh|mahal)|berapa jauh/u', $m)) return null;
+
+        $promoAktif = now()->lt(\Carbon\Carbon::parse('2027-01-01'));
+        $rona = 'https://wa.me/62895369269190';
+        $b1 = $mahal
+            ? 'Baik kak, kami mengerti, biaya memang jadi pertimbangan penting 🙏'
+            : 'Baik kak, kami mengerti, jarak memang jadi pertimbangan ya 🙏';
+        $b2 = ($promoAktif ? "Kebetulan bulan Desember ini ada *promo potongan Rp 500 ribu* untuk sunat di SunatBoy (S&K berlaku).\n\n" : '')
+            . "Kalau kakak berkenan, admin kami *Rona* bisa bantu jelaskan pilihan yang paling pas" . ($promoAktif ? ' termasuk syarat promonya' : '') . " 🙏\n👉 $rona";
+        $session->setData('_keberatan_dibalas', now()->toDateTimeString());
+        $replies = [['text' => $b1, 'media' => null], ['text' => $b2, 'media' => null]];
+        // simpan ke history agent (sekaligus save session) supaya turn berikutnya tahu konteksnya
+        $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+        Log::info('SUNAT_BOT_AGENT_KEBERATAN', ['phone' => $session->no_telp, 'jenis' => $mahal ? 'mahal' : 'jauh']);
+        return [
+            'handled'  => true,
+            'replies'  => $replies,
+            'signal'   => null,
+            'escalate' => false,
+        ];
+    }
+
     private function toolSendHargaQuote(BotSession $session): array
     {
         $missing = [];
@@ -2906,6 +2973,9 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // instruksi dr. Yoga 2026-08-30). Prevent loop tanya berulang.
         if ($missing !== []) {
             $safetyDefaults = [
+                // dr. Yoga 2026-12-09: nama boleh dilewati — sudah ditanya 1x & tidak dijawab →
+                // lanjut hitung harga (kasus …8808 ditanya nama 3x).
+                'nama_orang_tua'    => 'Kak',
                 'indikasi_khitan'   => 'tidak ada',
                 'postur_tubuh'      => 'normal',
                 // dr. Yoga 2026-11-29: riwayat TIDAK diisi "tidak ada" diam2 —
@@ -3881,6 +3951,15 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $dibuang = 0;
         foreach ($replies as $b) {
             $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
+            // dr. Yoga 2026-12-09: intro Rona sudah menyapa → buang juga sapaan agent
+            // ("Halo kak 🙏 ada yang bisa dibantu…") & kalimat janggal "sudah saya kirim(kan)
+            // lewat pesan sebelumnya" (kasus …8976, …4224).
+            $sapaanSaja = mb_strlen($t) <= 90 && preg_match('/^(halo|hai|hallo|selamat (pagi|siang|sore|malam)|assalamu|waalaikum)[^?]*ada yang bisa (di|kami |saya )?bantu/u', $t);
+            $rujukJanggal = preg_match('/sudah (saya|kami) kirim(kan)? (lewat|di|pada) pesan sebelumnya/u', $t);
+            if (empty($b['media']) && $t !== '' && ($sapaanSaja || $rujukJanggal)) {
+                $dibuang++;
+                continue;
+            }
             if (empty($b['media']) && $t !== '' && mb_strlen($t) <= 60
                 && preg_match('/(dengan kak(ak)?|nama kak(ak)?)\b.*siapa|^(kalo|kalau|boleh)\b.*nama kak(ak)?/u', $t)) {
                 $dibuang++;
