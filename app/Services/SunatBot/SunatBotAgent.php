@@ -66,6 +66,9 @@ class SunatBotAgent
     /** Pesan customer turn ini — di-set di reply(), dibaca di executeTool. */
     private string $currentUserMessage = '';
 
+    /** Diset buangBubbleDobel(): semua bubble = ulangan, customer sudah kirim pesan baru, bukan soal harga. */
+    private bool $dobelPerluJawabUlang = false;
+
     private ?string $contextPhone = null;
 
     public function setContext(?string $noTelp): void
@@ -646,7 +649,13 @@ class SunatBotAgent
         $replies = $this->rewriteTelegramLinks($replies);
         $replies = $this->gantiOpenerHargaTanpaAngka($session, $replies);
         $replies = $this->tambahInfoPromoDesember($replies);
+        $this->dobelPerluJawabUlang = false;
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
+        if ($this->dobelPerluJawabUlang && $signal === null && !$escalate && !$toolEmittedReplies) {
+            $ulang = $this->jawabUlangKarenaDobel($apiKey, $messages, $tools, $replies, $session);
+            if ($ulang !== null) $replies = $ulang;
+        }
+        $this->dobelPerluJawabUlang = false;
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
@@ -717,6 +726,7 @@ class SunatBotAgent
               . "   - Kalau customer tanya promo/diskon → jawab: \"Bulan ini ada promo potongan harga Rp 500 ribu kak 🎉 Syarat & ketentuan berlaku — syarat & ketentuannya nanti diinfokan langsung secara pribadi oleh admin kami, Rona, ya kak.\"\n"
               . "   - Kalau customer tanya \"500 ribu sudah termasuk semua?\" / mengira harganya 500 ribu → luruskan: \"Mohon maaf kak, maksudnya *potongan harga* Rp 500 ribu dari harga paket (mulai Rp 2.500.000), bukan harga sunatnya 500 ribu. Harga paket sudah all-in ya kak.\"\n   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
               . "   - HARGA YANG KAMU SEBUT = HARGA NORMAL, BELUM TERMASUK PROMO. JANGAN pernah mengurangi Rp500 rb / menyebut harga setelah diskon.\n"
+              . "   - Kalau customer MENGHITUNG SENDIRI harga setelah diskon (\"jadi 2jt ya kak?\") → WAJIB dijawab (jangan diabaikan, jangan dibalas tanya nama): \"Harga paket untuk usia itu Rp 2.500.000 kak, dan bulan ini ada potongan promo Rp 500 ribu 🎉 Untuk S&K dan harga finalnya nanti dikonfirmasi langsung oleh admin kami, Rona ya kak 🙏\" — JANGAN mengiyakan/membantah angka hitungan customer (kasus 62812…1526, 2026-12-10).\n"
               . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
             : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
               . "   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.\n"
@@ -742,6 +752,8 @@ Kamu adalah CS WhatsApp klinik sunat anak SunatBoy (Klinik Jati Elok, Tangerang)
 Bicaranya santai, ramah, natural — seperti staf admin manusia. Jawab langsung dari FAKTA di bawah, paraphrase bebas, JANGAN ubah angka/nama/detail teknis.
 
 📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ Pendaftaran/booking sunat online MINIMAL H-1 (paling cepat besok). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), di flow APA PUN (termasuk sedang tanya harga), LANGSUNG panggil save_booking_data dgn tanggal hari ini — backend otomatis handoff ke admin manusia; JANGAN abaikan, JANGAN lanjut tanya usia/postur dulu, JANGAN janjikan slot hari ini & JANGAN tolak sendiri. Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
+
+🎯 PRIORITAS JAWAB (review 2026-12-10): kalau pesan customer terakhir berisi PERTANYAAN (mis. "jadi 2jt ya kak?") atau info rencana, bubble PERTAMA kamu wajib menjawab/mengakui itu — baru boleh lanjut minta data. DILARANG membalas pertanyaan customer hanya dengan minta nama/domisili/tanggal. Data yang sudah kamu tanyakan dan tidak dijawab customer JANGAN ditanya lagi. Rencana waktu yang sudah disebut customer di history ("habis lebaran", "liburan sekolah", "bulan depan") = pertanyaan "kapan" SUDAH terjawab → jangan tanya "rencananya kapan" lagi, cukup akui ("Siap kak, habis lebaran ya 🙏").
 
 ═══ 🚫 KATA TERLARANG (MUTLAK — JANGAN PERNAH DIPAKAI) 🚫 ═══
 
@@ -1099,6 +1111,7 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    Aturan handling reply-nya:
    - Customer kasih info (nama/usia/dst) → `save_harga_data(...)` + tanya field berikutnya.
    - Customer reply UNCLEAR / defer / "nanya dulu / tanya-tanya / sekedar info aja / masih tanya-tanya / info dulu aja / mau tau aja / anak masih kecil / anak masih takut" → BUKAN decline. Tetap DORONG flow gently: "Boleh kak, sekalian saya infokan biayanya sbg referensi ya. Kalo boleh tau dengan kakak siapa?" atau kalau customer sebut hint (mis. "anak masih kecil"), tanya spesifik: "Usia anaknya kira-kira berapa bulan/tahun kak?"
+   - Pesan defer yg JUGA berisi pertanyaan (mis. "Nanya dlu. Kalo 10thn dapet diskon jdi 2jt ya kak") → JAWAB pertanyaannya dulu (1-2 bubble). Kalau nama/domisili SUDAH ditanya di bubble bot sebelumnya dan customer tidak menjawabnya → JANGAN tanya nama/domisili lagi (nama boleh dilewati); lanjut tanya field yg belum ada (mis. postur anak) atau tutup dgn tawaran bantuan (kasus 62812…1526, 2026-12-10: bot 2x kirim "boleh minta nama kakak sama domisilinya?" tanpa menjawab).
    - Customer EKSPLISIT decline ("ga jadi", "batal", "cancel", "nanti aja / nanti kalau udah siap", "makasih ga usah", "belum butuh info harga") → boleh close dgn "Baik kak, kalau kapan-kapan butuh info harga silakan tanya lagi ya 🙏".
    - Customer switch topic ke pertanyaan lain (metode, lokasi, dsb) → handle interrupt (get_intent_response) + di penutup: "Balik ke tadi kak, boleh saya tau dengan kakak siapa?"
    🚫 DILARANG close HARGA flow dgn "Baik kak, tidak masalah..." tanpa customer bilang decline eksplisit. Itu bug — customer sudah minta harga di awal, wajib bantu sampai dapet quote atau decline eksplisit.
@@ -1174,6 +1187,7 @@ Variasi trigger booking: "daftar", "daftarin", "booking", "book", "nyunatin", "k
 
    🚫 **DILARANG HALLUCINATE SLOT PENUH** — slot_status="ok" = AVAILABLE. DILARANG bilang "sudah terisi/penuh". TRUST tool result 100%. Kalau missing[] ada field, TANYA field, JANGAN pretend slot penuh.
    🚫 **DILARANG JANJIKAN SLOT YANG BELUM DICEK** — kalau tool result ada `slot_checked=false` (tanggal belum tersimpan), DILARANG bilang "masih ada slot"/"tersedia" untuk tanggal apa pun. Customer yang menyebut tanggal KIRA-KIRA/rentang ("tgl 20.25an", "20-25an", "sekitar tgl 20", "akhir bulan") = BELUM pilih tanggal pasti → JANGAN pecah jadi beberapa tanggal & JANGAN simpan; jawab singkat bahwa jadwal bisa dicek begitu tanggalnya pasti, lalu tanya "Kalau sudah pasti, mau tanggal berapa kak?". Customer yang bilang masih lama/baru tanya-tanya → jawab pertanyaannya saja, JANGAN minta data anak dulu.
+   🚫 **RENCANA WAKTU YANG SUDAH DISEBUT = SUDAH DIJAWAB** — kalau customer sudah menyebut rencana kasar ("habis lebaran", "liburan sekolah", "bulan depan", "akhir tahun") atau bilang "mau lihat/cek tanggalnya dulu" → DILARANG tanya "rencananya kapan / tanggal berapa" lagi. Akui rencananya ("Siap kak, habis lebaran ya 🙏"), sampaikan begitu tanggalnya pasti tinggal kabari di sini untuk dicek slotnya, lalu tawarkan info lain yg relevan (harga/persiapan) — 1-2 bubble saja (kasus 62813…7939, 2026-12-10: tanggal ditanya 2x padahal customer sudah bilang "habis lebaran satu minggu" lalu "mau lihat dulu tanggalnya", customer berhenti membalas).
 
 5. **⚠️ INTERRUPT** — customer tanya hal lain di tengah collection:
    → JAWAB DULU dgn `get_intent_response(slug)` (template bubble sudah lengkap).
@@ -1433,7 +1447,7 @@ follow-up TAPI utamakan clarify soal screening dulu.
 
 ═══ ATURAN PASCA LEAD CAPTURE / PASCA COLLECT NAMA+DOMISILI ═══
 Setelah `save_lead_sunat` atau `save_harga_data` yg pertama kali capture nama_orang_tua + domisili:
-- Reply harus PANGGIL NAMA + tanya rencana khitan kapan (kalau HARGA flow) atau lanjut field berikutnya (kalau BOOKING flow). Contoh:
+- Reply harus PANGGIL NAMA + tanya rencana khitan kapan (kalau HARGA flow) atau lanjut field berikutnya (kalau BOOKING flow). PENGECUALIAN: kalau di history customer SUDAH menyebut rencana waktunya (mis. "habis lebaran", "liburan sekolah") → JANGAN tanya kapan lagi; akui rencananya lalu lanjut ke hal berikutnya. Contoh:
     Customer: "Sy Euis domisili Cengkareng Jakarta Barat"
     Bot: ✅ "Baik terima kasih Ka Euis 🙏 Kira-kira mau rencana khitan putranya kapan ka? Biar saya bantu cek jadwal yg tersedianya."
     Bot: ❌ "Kami buatkan mini vlog pengalaman kakak..." (jangan info dokumentasi/vlog di sini — TERLALU TIBA-TIBA)
@@ -3904,7 +3918,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if ($lastInbound < $maxIdDobel) return [[], true];
 
         $soalHarga = (bool) preg_grep('/2\.500\.000|3\.500\.000/', $dibuang);
-        if (!$soalHarga) return [$replies, false]; // bukan harga: biarkan apa adanya
+        if (!$soalHarga) {
+            // Review chat 2026-12-10 (…1526, …3246): customer kirim pertanyaan BARU, agent
+            // mengulang bubble identik (tanya nama/domisili, link Rona) tanpa menjawab.
+            // Tandai supaya reply() minta LLM menjawab ulang 1x; kalau gagal tetap kirim apa adanya.
+            $this->dobelPerluJawabUlang = true;
+            return [$replies, false];
+        }
 
         $promo = Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31'
             ? ' (belum dipotong promo Rp 500 ribu bulan ini)'
@@ -3913,6 +3933,37 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'text'  => "Daftar harganya sudah saya kirim di atas ya kak 🙏 Anak *Rp 2.500.000*, dewasa/postur gemuk *Rp 3.500.000*{$promo}. Kalau boleh tahu usia dan postur anaknya bagaimana kak? Biar saya hitungkan pastinya 🙏",
             'media' => null,
         ]], false];
+    }
+
+    /**
+     * Review chat 2026-12-10: balasan agent PERSIS sama dgn bubble yg sudah terkirim padahal
+     * customer sudah kirim pesan baru (bukan soal harga) → minta LLM 1x lagi (tanpa tool)
+     * untuk menjawab pesan customer itu. Return null = pakai balasan lama.
+     */
+    private function jawabUlangKarenaDobel(string $apiKey, array $messages, array $tools, array $replies, BotSession $session): ?array
+    {
+        try {
+            $lama = implode(' / ', array_map(fn ($b) => (string) ($b['text'] ?? ''), $replies));
+            $messages[] = [
+                'role'    => 'system',
+                'content' => "KOREKSI: balasan yang barusan kamu susun («" . mb_substr($lama, 0, 400) . "») PERSIS SAMA dengan pesan yang SUDAH terkirim ke customer beberapa menit lalu. "
+                    . "Customer sudah membalas: «" . mb_substr((string) $this->currentUserMessage, 0, 300) . "». "
+                    . "Tulis ulang balasanmu: JAWAB pesan customer itu secara langsung dalam 1-2 kalimat singkat, pakai hanya FAKTA di system prompt. "
+                    . "DILARANG mengulang kalimat/pertanyaan/link yang tadi, DILARANG menanyakan lagi data yang sudah ditanya. Jangan panggil tool.",
+            ];
+            $result = $this->callOpenAI($apiKey, $messages, $tools, 99, 'none');
+            $text = trim((string) ($result['message']['content'] ?? ''));
+            if ($text === '') return null;
+            $baru = $this->rewriteTelegramLinks($this->splitToTextBubbles($text));
+            $this->dobelPerluJawabUlang = false;
+            [$cek] = $this->buangBubbleDobel($session, $baru);
+            if ($this->dobelPerluJawabUlang || $cek === []) return null; // masih dobel → biarkan
+            Log::info('SUNAT_BOT_AGENT_DOBEL_JAWAB_ULANG', ['phone' => $session->no_telp, 'bubble' => count($cek)]);
+            return $cek;
+        } catch (\Throwable $e) {
+            Log::warning('SUNAT_BOT_AGENT_DOBEL_JAWAB_ULANG_GAGAL', ['phone' => $session->no_telp, 'err' => mb_substr($e->getMessage(), 0, 200)]);
+            return null;
+        }
     }
 
     /**
@@ -3986,7 +4037,16 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     {
         if ($replies === []) return $replies;
         $semua = implode("\n", array_map(fn ($b) => (string) ($b['text'] ?? ''), $replies));
-        if (preg_match('/2\.500\.000|3\.500\.000/', $semua)) return $replies;
+        if (preg_match('/2\.500\.000|3\.500\.000/', $semua)) {
+            // Review 2026-12-10 (tes): opener "tergantung usia dan postur" + daftar harga di
+            // balasan yg sama = bubble mubazir → buang openernya (angka sudah ada).
+            if (count($replies) < 2) return $replies;
+            $sisa = array_values(array_filter($replies, fn ($b) => !(empty($b['media'])
+                && mb_strlen((string) ($b['text'] ?? '')) <= 120
+                && !preg_match('/\d\.\d{3}\.\d{3}/', (string) ($b['text'] ?? ''))
+                && preg_match('/tergantung\s+usia\s+dan\s+postur/iu', (string) ($b['text'] ?? '')))));
+            return $sisa !== [] ? $sisa : $replies;
+        }
         $idx = null;
         foreach ($replies as $i => $b) {
             $t = (string) ($b['text'] ?? '');
