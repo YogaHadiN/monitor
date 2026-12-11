@@ -1683,6 +1683,13 @@ class SunatBotEngine
             $lines[] = 'Catatan:';
             $lines[] = $row->catatan ?: '-';
             $lines[] = '';
+            // dr. Yoga 2026-12-11: sertakan link chat pasien supaya bisa langsung dicek.
+            $hpChat = preg_replace('/\D+/', '', (string) $row->no_telp);
+            if (str_starts_with($hpChat, '0')) $hpChat = '62' . substr($hpChat, 1);
+            if ($hpChat !== '') {
+                $lines[] = '💬 Chat pasien: https://www.kezia.id/chat_sunats/' . $hpChat;
+                $lines[] = '';
+            }
             $lines[] = '🧑‍⚕️ Mohon dipersiapkan tindakan.';
 
             $msg = implode("\n", $lines);
