@@ -714,11 +714,17 @@ class WablasController extends Controller
                 // dan niat daftar tetap dialihkan ke Telegram.
                 if (!$niatDaftar && ($jawabInfo = $this->jawabanInfoWa((string) $this->message)) !== null) {
                     try {
-                        $this->autoReply($jawabInfo);
+                        // Kirim lewat WhatsApp gowa kezia (jalur sama dgn balasan chat admin) — bukan
+                        // autoReply/Watzap, yg memprioritaskan Telegram bila nomor punya akun TG.
+                        \DB::table('gowa_outbound_messages')->insert([
+                            'kind' => 'wa_info_reply', 'to_phone' => (string) $this->no_telp, 'to_label' => 'bot_info_wa',
+                            'device_id' => 'kezia', 'body' => $jawabInfo, 'scheduled_at' => now(), 'attempts' => 0,
+                            'max_attempts' => 3, 'status' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+                        ]);
                         Message::create([
                             'no_telp' => $this->no_telp, 'message' => $jawabInfo, 'tanggal' => date('Y-m-d H:i:s'),
                             'sending' => 1, 'sudah_dibalas' => 1, 'tenant_id' => 1, 'touched' => 0,
-                            'chat_admin' => 1, 'chat_sunat' => 0, 'channel' => 'whatsapp',
+                            'chat_admin' => 1, 'chat_sunat' => 0, 'channel' => 'gowa',
                         ]);
                         if ($this->inbound_message) {
                             $this->inbound_message->sudah_dibalas = 1;
