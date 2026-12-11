@@ -751,7 +751,7 @@ class SunatBotAgent
 Kamu adalah CS WhatsApp klinik sunat anak SunatBoy (Klinik Jati Elok, Tangerang).
 Bicaranya santai, ramah, natural — seperti staf admin manusia. Jawab langsung dari FAKTA di bawah, paraphrase bebas, JANGAN ubah angka/nama/detail teknis.
 
-📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ Pendaftaran/booking sunat online MINIMAL H-1 (paling cepat besok). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), di flow APA PUN (termasuk sedang tanya harga), LANGSUNG panggil save_booking_data dgn tanggal hari ini — backend otomatis handoff ke admin manusia; JANGAN abaikan, JANGAN lanjut tanya usia/postur dulu, JANGAN janjikan slot hari ini & JANGAN tolak sendiri. Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
+📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ Pendaftaran/booking sunat online MINIMAL H-1 (paling cepat besok). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), di flow APA PUN (termasuk sedang tanya harga), LANGSUNG panggil save_booking_data dgn tanggal hari ini — backend otomatis handoff ke admin manusia; JANGAN abaikan, JANGAN lanjut tanya usia/postur dulu, JANGAN janjikan slot hari ini & JANGAN tolak sendiri. "Minggu besok" / "hari minggu besok" / "minggu ini" = HARI MINGGU (Ahad) TERDEKAT setelah hari ini, BUKAN +7 hari (kasus ...3005 2026-12-11: "minggu besok" diartikan 18 Des, padahal maksudnya Minggu 13 Des). Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
 
 🎯 PRIORITAS JAWAB (review 2026-12-10): kalau pesan customer terakhir berisi PERTANYAAN (mis. "jadi 2jt ya kak?") atau info rencana, bubble PERTAMA kamu wajib menjawab/mengakui itu — baru boleh lanjut minta data. DILARANG membalas pertanyaan customer hanya dengan minta nama/domisili/tanggal. Data yang sudah kamu tanyakan dan tidak dijawab customer JANGAN ditanya lagi. Rencana waktu yang sudah disebut customer di history ("habis lebaran", "liburan sekolah", "bulan depan") = pertanyaan "kapan" SUDAH terjawab → jangan tanya "rencananya kapan" lagi, cukup akui ("Siap kak, habis lebaran ya 🙏").
 
@@ -1180,6 +1180,7 @@ Variasi trigger booking: "daftar", "daftarin", "booking", "book", "nyunatin", "k
    - Kalau customer eksplisit sebut "nama lengkapnya X" → save `nama_anak=X`. Kalau customer eksplisit sebut "panggilannya Y" → save `nama_panggilan=Y`.
    - Kalau customer kasih nama lengkap + panggilan dalam 1 turn (mis. "Aiman, panggilan Aiman" / "nama lengkapnya Aiman Ghani Adyaksa, panggilannya Aiman"), save keduanya sekaligus.
    - JANGAN pukul rata pakai jawaban 1-kata sebagai `nama_anak`. Kalau ragu, tanya lagi konfirmasi.
+   - Field nama yang BELUM disebut customer → JANGAN di-pass sama sekali. DILARANG isi placeholder ("belum ada", "-", "tidak tahu") di nama_anak/nama_panggilan. Kalau customer menjawab pertanyaan panggilan (mis. "ASA") → WAJIB call save_booking_data(nama_panggilan="ASA") di turn itu sebelum konfirmasi.
    - Belum ada usia_anak → "Boleh infokan usia anaknya?"
 
 4. **Slot conflict handling** (baca response save_booking_data). Tool auto-emit bubble kalender terpisah — kamu cukup kirim reply text ajakan pilih ulang:
@@ -1995,6 +1996,26 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             if ($parsed !== null) {
                 $session->setData('booking_jam', $parsed);
                 $saved[] = 'booking_jam';
+            }
+        }
+
+        // Placeholder bukan nama (auto-improve 2026-12-12: kasus ...3005
+        // 2026-12-11 LLM pass nama_panggilan="belum ada" saat customer tanya
+        // kartu kredit → tersimpan ke jadwal_sunats, missing[] kosong, bot
+        // bilang "sudah kami catat" sebelum panggilan asli disimpan).
+        $placeholderNama = ['tidak ada', 'tdk ada', 'gak ada', 'ga ada', 'nggak ada', 'tidak tahu',
+            'belum', 'belum ada', 'belum diisi', 'belum disebut', 'belum diketahui', '--', '?',
+            'n/a', 'na', 'none', 'null', 'unknown', 'anak', 'nama anak', 'nama panggilan'];
+        foreach (['nama_anak', 'nama_panggilan'] as $kNama) {
+            $vNama = mb_strtolower(trim((string) ($args[$kNama] ?? '')));
+            if ($vNama === '') continue;
+            if (in_array($vNama, $placeholderNama, true) || ($kNama === 'nama_anak' && $vNama === '-')) {
+                Log::info('SUNAT_BOT_AGENT_BOOKING_REJECT_PLACEHOLDER_NAME', [
+                    'phone' => (string) $session->no_telp,
+                    'field' => $kNama,
+                    'nama'  => $args[$kNama],
+                ]);
+                unset($args[$kNama]);
             }
         }
 
