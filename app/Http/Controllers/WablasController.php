@@ -862,7 +862,7 @@ class WablasController extends Controller
                     Message::where('no_telp', $this->no_telp)->update([
                         'sudah_dibalas' => 1
                     ]);
-                    $this->autoReply($pesan );
+                    $this->kirimInfo($pesan);
                     return false;
                 } else if (str_contains( $this->message ,'jadwal dokter gigi' )) {
                     $this->chatBotLog(__LINE__);
@@ -881,7 +881,7 @@ class WablasController extends Controller
                         'sudah_dibalas' => 1
                     ]);
 
-                    $this->autoReply($pesan );
+                    $this->kirimInfo($pesan);
 
                     return false;
                 } else if ( $this->message == 'komplain' ) {
@@ -3753,6 +3753,25 @@ class WablasController extends Controller
      * dr. Yoga 2026-12-11: jawaban info yang boleh dibalas bot langsung di WhatsApp
      * (jadwal dokter umum / gigi / bidan / USG). null = bukan pertanyaan info → chat admin.
      */
+    /**
+     * dr. Yoga 2026-12-11: pesan dari WhatsApp dibalas di WhatsApp (gowa kezia), bukan dialihkan ke
+     * Telegram. Kanal lain (Telegram bridge dll) tetap lewat autoReply().
+     */
+    public function kirimInfo(string $pesan): void
+    {
+        $kanalWa = !in_array(($this->provider ?? 'wablas'), ['telegram', 'gowa_kezia'], true);
+        if (!$kanalWa) {
+            $this->autoReply($pesan);
+            return;
+        }
+        \DB::table('gowa_outbound_messages')->insert([
+            'kind' => 'wa_info_reply', 'to_phone' => (string) $this->no_telp, 'to_label' => 'bot_info_wa',
+            'device_id' => 'kezia', 'body' => $pesan, 'scheduled_at' => now(), 'attempts' => 0,
+            'max_attempts' => 3, 'status' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        Log::info('WA_INFO_REPLY_GOWA', ['phone' => $this->no_telp]);
+    }
+
     public function jawabanInfoWa(string $pesan): ?string
     {
         $m = mb_strtolower(trim($pesan));
