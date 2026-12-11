@@ -709,6 +709,32 @@ class WablasController extends Controller
                     }
                     return null;
                 }
+                // dr. Yoga 2026-12-11: pertanyaan info (jadwal dokter/gigi/bidan/USG) dari WA dijawab
+                // langsung di WhatsApp oleh bot; selain itu tetap chat admin (dibalas staf di WA),
+                // dan niat daftar tetap dialihkan ke Telegram.
+                if (!$niatDaftar && ($jawabInfo = $this->jawabanInfoWa((string) $this->message)) !== null) {
+                    try {
+                        $this->autoReply($jawabInfo);
+                        Message::create([
+                            'no_telp' => $this->no_telp, 'message' => $jawabInfo, 'tanggal' => date('Y-m-d H:i:s'),
+                            'sending' => 1, 'sudah_dibalas' => 1, 'tenant_id' => 1, 'touched' => 0,
+                            'chat_admin' => 1, 'chat_sunat' => 0, 'channel' => 'whatsapp',
+                        ]);
+                        if ($this->inbound_message) {
+                            $this->inbound_message->sudah_dibalas = 1;
+                            $this->inbound_message->save();
+                        }
+                        Log::info('WA_INBOUND_INFO_DIJAWAB', ['phone' => $this->no_telp, 'pesan' => mb_substr((string) $this->message, 0, 60)]);
+                        try {
+                            event(new \App\Events\RefreshDiscussion($this->no_telp));
+                            event(new \App\Events\RefreshChat());
+                        } catch (\Throwable $e) {
+                        }
+                        return null;
+                    } catch (\Throwable $e) {
+                        Log::warning('WA_INBOUND_INFO_GAGAL', ['phone' => $this->no_telp, 'err' => $e->getMessage()]);
+                    }
+                }
                 Log::info('WA_INBOUND_CHAT_ADMIN', [
                     'phone' => $this->no_telp, 'niat_daftar' => $niatDaftar,
                     'message_id' => optional($this->inbound_message)->id,
@@ -3715,6 +3741,37 @@ class WablasController extends Controller
         $message .= PHP_EOL;
         $message .= "_Atau ketik *chat admin* untuk bantuan admin_";
         return $message;
+    }
+
+    /**
+     * dr. Yoga 2026-12-11: jawaban info yang boleh dibalas bot langsung di WhatsApp
+     * (jadwal dokter umum / gigi / bidan / USG). null = bukan pertanyaan info → chat admin.
+     */
+    public function jawabanInfoWa(string $pesan): ?string
+    {
+        $m = mb_strtolower(trim($pesan));
+        if (!preg_match('/\bjadwal|\bjam (praktek|praktik|dokter|buka)|\bpraktek|\bpraktik/u', $m)) {
+            return null;
+        }
+        if (preg_match('/\bgigi|\bdrg\b/u', $m))                  return $this->queryJadwalKonsultasiByTipeKonsultasi(2);
+        if (preg_match('/\busg\b|\bkandungan|\bobgyn|\bsp\.?\s?og/u', $m)) return $this->queryJadwalKonsultasiByTipeKonsultasi(4);
+        if (preg_match('/\bbidan/u', $m)) {
+            $teks = null;
+            try {
+                $query  = "SELECT * FROM petugas_pemeriksas as ptp JOIN stafs as stf on stf.id = ptp.staf_id "
+                        . "JOIN titels as ttl on ttl.id = stf.titel_id WHERE ptp.tenant_id = 1 AND tanggal = ? AND stf.titel_id = 4";
+                $data = DB::select($query, [Carbon::now()->format('Y-m-d')]);
+                $teks = "Jadwal Bidan Hari ini" . PHP_EOL . "Klinik Jati Elok" . PHP_EOL;
+                foreach ($data as $r) {
+                    $teks .= $this->tambahkanGelar($r->titel, ucwords($r->nama)) . PHP_EOL . ' ( ' . $r->jam_mulai . '-' . $r->jam_akhir . ' )' . PHP_EOL;
+                }
+            } catch (\Throwable $e) {
+                return null;
+            }
+            return $teks;
+        }
+        if (preg_match('/\bdokter|\bdr\b|\bumum|\bpraktek|\bpraktik|^jadwal\W*$/u', $m)) return $this->queryJadwalKonsultasiByTipeKonsultasi(1);
+        return null;
     }
 
     public function balasJadwalDokterUmum(){
