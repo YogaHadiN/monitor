@@ -818,6 +818,9 @@ class TelegramController extends Controller
             Log::info('RUJUKAN_REVIEW', ['rujukan_id' => $rujukanId, 'status' => $status, 'chat_id' => $chatId]);
             $this->catatReviewRujukan($rujukanId, $status, $chatId, null);
             $this->tg->answerCallbackQuery($callbackId, $status === 1 ? 'Rujukan disetujui ✅' : 'Rujukan ditolak ❌');
+            if ($status === 1) {
+                $this->notifGrupApproveSetelahReject($rujukanId, $chatId);
+            }
         }
 
         if ($messageId > 0) {
@@ -936,6 +939,51 @@ class TelegramController extends Controller
         $this->tg->sendMessage($chatId,
             "❌ Rujukan *" . $this->mdx($d->pasien) . "* ditolak.\nAlasan dikirim ke *" . $this->mdx((string) $d->dokter) . "* dan grup WA staf Klinik Jati Elok via WhatsApp (Gowa Atika) dalam ±1 menit.",
             ['parse_mode' => 'Markdown']);
+    }
+
+    /**
+     * dr. Yoga 2026-12-12: rujukan yang sebelumnya ditolak (penolakan sudah diumumkan ke grup WA staf)
+     * lalu di-approve → umumkan juga ke grup bahwa statusnya sekarang APPROVED.
+     */
+    private function notifGrupApproveSetelahReject(int $rujukanId, int $chatId): void
+    {
+        try {
+            $r = \DB::table('rujukans')->where('id', $rujukanId)->first(['id', 'approved', 'disapprove_notified_at', 'disapprove_reason']);
+            if (!$r || (int) $r->approved !== 1 || !$r->disapprove_notified_at) return;
+            $d = \DB::table('rujukans as r')
+                ->join('periksas as p', 'p.id', '=', 'r.periksa_id')
+                ->join('pasiens as ps', 'ps.id', '=', 'p.pasien_id')
+                ->leftJoin('stafs as s', 's.id', '=', 'p.staf_id')
+                ->leftJoin('asuransis as a', 'a.id', '=', 'p.asuransi_id')
+                ->leftJoin('diagnosas as dg', 'dg.id', '=', 'r.diagnosa_id')
+                ->leftJoin('tujuan_rujuks as tr', 'tr.id', '=', 'r.tujuan_rujuk_id')
+                ->leftJoin('rumah_sakits as rs', 'rs.id', '=', 'r.rumah_sakit_id')
+                ->where('r.id', $rujukanId)
+                ->first(['r.id', 'r.periksa_id', 'p.tanggal', 'ps.id as rm', 'ps.nama as pasien', 's.nama as dokter',
+                         'a.nama as asuransi', 'dg.diagnosa', 'tr.tujuan_rujuk', 'rs.nama as rs']);
+            if (!$d) return;
+            $tgl  = $d->tanggal ? \Carbon\Carbon::parse($d->tanggal)->format('d/m/Y') : '-';
+            $body = "Halo rekan-rekan staf Klinik Jati Elok 🙏\n\n"
+                  . "Rujukan yang sebelumnya *belum disetujui* sekarang sudah *DISETUJUI ✅* oleh dr. Yoga:\n\n"
+                  . "👤 {$d->pasien} (RM {$d->rm}) · " . ($d->asuransi ?: '-') . "\n"
+                  . "📅 Tgl periksa: {$tgl}\n"
+                  . "🩺 Dokter pemeriksa: " . ($d->dokter ?: '-') . "\n"
+                  . "🩺 Diagnosa: " . ($d->diagnosa ?: '-') . "\n"
+                  . "🏥 Tujuan: " . trim(($d->tujuan_rujuk ?: '-') . ($d->rs ? " → {$d->rs}" : '')) . "\n"
+                  . ($r->disapprove_reason ? "\n(Alasan penolakan sebelumnya: {$r->disapprove_reason})\n" : '')
+                  . "\nRujukan sudah bisa diproses / dikirim ke pasien.\n"
+                  . "Rujukan: https://www.kezia.id/rujukans/{$d->id}/edit\n\n"
+                  . "Terima kasih 🙏";
+            \DB::table('gowa_outbound_messages')->insert([
+                'kind' => 'rujukan_approve_grup', 'to_phone' => '6281381912803-1443413833@g.us',
+                'to_label' => 'grup Klinik Jati Elok · rujukan #' . $rujukanId . ' approved',
+                'body' => $body, 'device_id' => 'atika', 'status' => 'pending', 'attempts' => 0, 'max_attempts' => 3,
+                'scheduled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $this->tg->sendMessage($chatId, "✅ Rujukan *" . $this->mdx($d->pasien) . "* sebelumnya ditolak — info sudah disetujui dikirim ke grup WA Klinik Jati Elok (±1 menit).", ['parse_mode' => 'Markdown']);
+        } catch (\Throwable $e) {
+            Log::warning('RUJUKAN_APPROVE_GRUP_GAGAL', ['rujukan_id' => $rujukanId, 'err' => $e->getMessage()]);
+        }
     }
 
     private function mdx(string $t): string
