@@ -3941,6 +3941,16 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // Belum ada pesan customer baru sejak jawaban identik itu → jawaban sudah cukup.
         if ($lastInbound < $maxIdDobel) return [[], true];
 
+        // Review chat 2026-12-12 (…7694): sesudah "Sama-sama…" customer kirim "Ok baik" lalu "👍🏻";
+        // agent mengulang penutup → dobel → jawab ulang jadi "Ada yang bisa Rona bantu…?" (membuka
+        // percakapan lagi). Pesan customer cuma ack/emoji + balasan = penutup yg sudah terkirim → diam.
+        if ($this->pesanCumaAck((string) $this->currentUserMessage)
+            && !preg_grep('/\?/u', $dibuang)
+            && count(preg_grep('/pertanyaan lain|ditanyakan|sama-sama|silakan|silahkan|kabari/u', $dibuang)) === count($dibuang)) {
+            Log::info('SUNAT_BOT_AGENT_DIAM_ACK_PENUTUP', ['phone' => $phone]);
+            return [[], true];
+        }
+
         $soalHarga = (bool) preg_grep('/2\.500\.000|3\.500\.000/', $dibuang);
         if (!$soalHarga) {
             // Review chat 2026-12-10 (…1526, …3246): customer kirim pertanyaan BARU, agent
@@ -3957,6 +3967,15 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'text'  => "Daftar harganya sudah saya kirim di atas ya kak 🙏 Anak *Rp 2.500.000*, dewasa/postur gemuk *Rp 3.500.000*{$promo}. Kalau boleh tahu usia dan postur anaknya bagaimana kak? Biar saya hitungkan pastinya 🙏",
             'media' => null,
         ]], false];
+    }
+
+    /** Pesan customer hanya ack/terima kasih/emoji (tanpa pertanyaan atau info baru). */
+    private function pesanCumaAck(string $msg): bool
+    {
+        $m = mb_strtolower(trim($msg));
+        if ($m === '' || str_contains($m, '?')) return false;
+        if (preg_match('/^[\p{So}\p{Sk}\p{Cf}\p{M}\s\p{P}]+$/u', $m)) return true; // emoji saja (👍🏻, 🙏)
+        return (bool) preg_match('/^\W*(ok(e|ey|ay)?|okk+|sip|siap|baik|iya|ya|makasih|terima ?kasih|trims|thanks?|thx|tq|noted|mantap|oke deh)([\s\W]+(baik|kak|ka|dok|min|ya|yaa|banyak|deh|sip|siap))*[\s\W\p{So}\p{Sk}]*$/u', $m);
     }
 
     /**
