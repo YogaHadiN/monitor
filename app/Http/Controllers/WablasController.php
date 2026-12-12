@@ -3775,6 +3775,14 @@ class WablasController extends Controller
     public function jawabanInfoWa(string $pesan): ?string
     {
         $m = mb_strtolower(trim($pesan));
+        // Bukan pertanyaan jadwal kalau menyangkut scan/QR/antrian/pendaftaran yang sedang berjalan
+        // (mis. "tolong bantu scan untuk jadwal dr gigi") → biar staf yang jawab. (dr. Yoga 2026-12-12)
+        if (preg_match('/\bscan|barcode|\bqr\b|qr ?code|\bantri|\bdaftar|\btolong|\bbantu|\bsudah|\bgak keburu|\bterlambat|\btelat|\bbatal/u', $m)) {
+            return null;
+        }
+        if (mb_strlen($m) > 60) {
+            return null;
+        }
         if (!preg_match('/\bjadwal|\bjam (praktek|praktik|dokter|buka)|\bpraktek|\bpraktik/u', $m)) {
             return null;
         }
