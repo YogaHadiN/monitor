@@ -91,6 +91,12 @@ class SunatBotAgent
         $this->setContext($session->no_telp ?? null);
         $this->currentUserMessage = $userMessage;
 
+        // dr. Yoga 2026-12-13: tanya S&K promo → jawab singkat + notifikasi nyata ke admin (Rona);
+        // konfirmasi "benar promo 500 rb?" → buka dgn "Benar kak". Bot tetap menjawab pertanyaan berikutnya.
+        if ($promo = $this->balasanPromoLangsung($session, $userMessage)) {
+            return $promo;
+        }
+
         // dr. Yoga 2026-12-09: customer bilang jauh / mahal → berhenti kumpulkan data,
         // balas empati + info promo potongan Rp 500 rb + tawarkan admin Rona.
         if ($empati = $this->balasanKeberatanJauhMahal($session, $userMessage)) {
@@ -282,6 +288,16 @@ class SunatBotAgent
                     && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya/u', mb_strtolower((string) $this->currentUserMessage))) {
                     Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_LOKASI', ['phone' => $session->no_telp]);
                     $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan lokasi/alamat di pesan ini. JANGAN kirim alamat/maps. Jawab hanya yang ditanya.'];
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
+                    continue;
+                }
+                // dr. Yoga 2026-12-13: hadiah+testimoni (video) hanya kalau customer memang menanyakannya
+                // (kasus …7694 "Ini benar kak 500 rbu" dibalas 6 bubble hadiah/testimoni/promo).
+                if ($toolName === 'get_intent_response'
+                    && in_array(trim((string) ($args['slug'] ?? '')), ['pertanyaan_hadiah', 'pertanyaan_testimoni'], true)
+                    && !preg_match('/hadiah|gift|bonus|mainan|kaos|remote|souvenir|testimoni|testi\b|review|ulasan|kesaksian|pengalaman|bukti|video/u', mb_strtolower((string) $this->currentUserMessage))) {
+                    Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_HADIAH_TESTI', ['phone' => $session->no_telp, 'slug' => $args['slug'] ?? null]);
+                    $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan hadiah/testimoni di pesan ini. JANGAN kirim. Jawab hanya yang ditanya (singkat, 1 bubble).'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
                     continue;
                 }
@@ -649,6 +665,7 @@ class SunatBotAgent
         $replies = $this->rewriteTelegramLinks($replies);
         $replies = $this->gantiOpenerHargaTanpaAngka($session, $replies);
         $replies = $this->tambahInfoPromoDesember($replies);
+        $replies = $this->ringkasBalasanHarga($session, $replies);
         $this->dobelPerluJawabUlang = false;
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
         if ($this->dobelPerluJawabUlang && $signal === null && !$escalate && !$toolEmittedReplies) {
@@ -727,7 +744,9 @@ class SunatBotAgent
               . "   - Kalau customer tanya \"500 ribu sudah termasuk semua?\" / mengira harganya 500 ribu → luruskan: \"Mohon maaf kak, maksudnya *potongan harga* Rp 500 ribu dari harga paket (mulai Rp 2.500.000), bukan harga sunatnya 500 ribu. Harga paket sudah all-in ya kak.\"\n   - JANGAN mengarang detail S&K, harga setelah diskon, kuota, atau syarat lain. JANGAN menyebut paket grup/paket hemat/paket keluarga.\n"
               . "   - HARGA YANG KAMU SEBUT = HARGA NORMAL, BELUM TERMASUK PROMO. JANGAN pernah mengurangi Rp500 rb / menyebut harga setelah diskon.\n"
               . "   - Kalau customer MENGHITUNG SENDIRI harga setelah diskon (\"jadi 2jt ya kak?\") → WAJIB dijawab (jangan diabaikan, jangan dibalas tanya nama): \"Harga paket untuk usia itu Rp 2.500.000 kak, dan bulan ini ada potongan promo Rp 500 ribu 🎉 Untuk S&K dan harga finalnya nanti dikonfirmasi langsung oleh admin kami, Rona ya kak 🙏\" — JANGAN mengiyakan/membantah angka hitungan customer (kasus 62812…1526, 2026-12-10).\n"
-              . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo ya kak — bulan ini ada promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\""
+              . "   - Saat menyebut harga paket, tambahkan 1 kalimat: \"Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).\" — sisipkan di bubble HARGA yang sama (JANGAN bubble promo terpisah).\n"
+              . "   - Kalau customer menanyakan SYARAT & KETENTUAN promo → backend sudah menjawab + menotifikasi admin otomatis; kalau tetap sampai ke kamu, jawab: \"Untuk S&K promo potongan Rp 500 ribu, akan diinfokan langsung secara pribadi oleh admin kami, Rona. Mohon ditunggu ya kak 🙏\" — JANGAN mengarang S&K.\n"
+              . "   - Kalau customer mengonfirmasi \"benar promonya 500 rb?\" → buka dgn \"Benar kak, bulan ini ada potongan Rp 500 ribu 🎉\" (1 bubble, JANGAN kirim hadiah/testimoni/video)."
             : "🎉 PROMO: SAAT INI TIDAK ADA PROMO AKTIF.\n"
               . "   - DILARANG menyebut promo, diskon, paket grup, paket hemat, paket keluarga, dll.\n"
               . "   - Kalau customer tanya promo/diskon → jawab: \"Untuk saat ini belum ada promo aktif kak, harga sesuai standar klinik.\"";
@@ -934,7 +953,7 @@ Di turn pertama conversation baru, cek DULU apakah customer sudah sebutkan konte
 → Contoh: "Buka jam 08:00-20:00 kak 🙏\n\nBtw sebelumnya boleh minta nama kakak sama domisilinya? 🙏"
 
 **Case C — Customer langsung tanya HARGA/PL/biaya sunat**:
-→ SKIP save_lead_sunat. Langsung masuk HARGA flow (save_harga_data) — nama_orang_tua + domisili terkumpul sbg bagian 8 field wajib harga.
+→ SKIP save_lead_sunat. Langsung masuk HARGA flow (save_harga_data) — JANGAN tanya nama/domisili di balasan harga.
 
 **Case D — Session data `nama_orang_tua` + `domisili` sudah ada** (dari conversation sebelumnya):
 → JANGAN tanya lagi. Cek session state = sumber kebenaran.
@@ -976,12 +995,12 @@ CONTOH 2 (nanya konten sunat spesifik):
 
 CONTOH 3 SKIP (customer langsung harga):
   Customer: "Berapa biaya sunat kak?"
-  Bot: [langsung masuk HARGA flow — save_harga_data collects nama_orang_tua + domisili sebagai 2 dari 6 field]
+  Bot: [langsung jawab harga (2 bubble: harga+promo, lalu 1 pertanyaan usia) — TANPA tanya nama/domisili]
 
 CONTOH 4 SKIP (lead sudah pernah tercapture, customer lanjut nanya harga):
   Session data sebelumnya: {nama_orang_tua: "Rina", domisili: "Depok"}
   Customer: "Berapa biaya?"
-  Bot: "Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*. Kalau kakak mau saya kalkulasi pasti sesuai kondisi anak, boleh infokan usia + posturnya ya kak."
+  Bot: "Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*. Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona)."
        "Boleh infokan usia anaknya kak?"    ← LANGSUNG lompat ke usia, tidak re-tanya nama/domisili yang sudah ada
 
 ═══ ⚠️ HARGA vs BOOKING — 2 FLOW BERBEDA, JANGAN CAMPUR ⚠️ ═══
@@ -1009,7 +1028,7 @@ Executor engine akan REJECT tool call yang salah flow (mis. save_harga_data saat
 Angka harga HANYA muncul dari tool `send_harga_quote` (template quote_harga_paket). Kamu JANGAN PERNAH tebak atau sebut angka sendiri.
 
 📋 FIELD WAJIB TERKUMPUL sebelum kasih quote (5 field):
-1. `nama_orang_tua`       — nama depan ortu / pengirim pesan (contoh "Yeni"). Kalau customer balik tanya "nama anak atau nama ayah/ibunya?" → JAWAB jelas: "Nama kakak (orang tua) ya kak 🙏" — jangan cuma ulang pertanyaan yg sama.
+1. `nama_orang_tua`       — (TIDAK ditanya di flow harga sejak 2026-12-13; backend isi "Kak". Simpan hanya kalau customer volunteer) nama depan ortu / pengirim pesan (contoh "Yeni"). Kalau customer balik tanya "nama anak atau nama ayah/ibunya?" → JAWAB jelas: "Nama kakak (orang tua) ya kak 🙏" — jangan cuma ulang pertanyaan yg sama.
 2. `usia_tahun` + `usia_bulan` — angka terpisah. "7 tahun" → usia_tahun=7, usia_bulan=0. "8 bulan" → usia_tahun=0, usia_bulan=8. "3 tahun 10 bulan" → usia_tahun=3, usia_bulan=10.
 3. `indikasi_khitan`      — keluhan medis atau "tidak ada"
 4. `postur_tubuh`         — "gemuk" / "tidak gemuk" / "normal" (gantiin BB — ini yg dipakai utk risk assessment)
@@ -1034,9 +1053,11 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
 🎯 CARA KERJA:
 
 1. **Customer minta harga / PL / berapa biaya / mahar:**
-   Reply text pengantar (satu bubble): sebutkan LANGSUNG dua harga supaya customer tidak menunggu:
-   > "Untuk sunat di SunatBoy kak: **Anak Rp 2.500.000** (usia <17 tahun, postur non-gemuk), **Dewasa atau kondisi postur gemuk Rp 3.500.000**. Kalau kakak mau saya kalkulasi pasti sesuai kondisi anak, boleh infokan usia + posturnya ya kak."
-   Setelah itu — kalau customer mau lanjut kalkulasi (jawab usia/postur) — masuk HARGA flow (call `save_harga_data` + tanya field berikutnya). Kalau customer belum reply detail, TIDAK usah force tanya field satu-satu di turn itu — cukup 1 bubble opener di atas + tanya nama sekali.
+   Balasan harga MAKSIMAL 2 BUBBLE (dr. Yoga 2026-12-13: 4 bubble bikin customer diam): (a) bubble harga + kalimat promo digabung jadi SATU bubble, (b) SATU pertanyaan lanjutan saja (usia anak, atau postur kalau usia sudah ada):
+   > (a) "Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*. Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona)."
+   > (b) "Boleh infokan usia anaknya kak?"
+   🚫 JANGAN tawarkan "mau saya hitungkan" sbg bubble sendiri, 🚫 JANGAN tanya nama/domisili di balasan harga (nama ditanya nanti saat booking saja), 🚫 JANGAN bubble promo terpisah.
+   Setelah itu — kalau customer jawab usia/postur — masuk HARGA flow (call `save_harga_data` + tanya field berikutnya).
    🚫 JANGAN pakai opener lama "Untuk biaya sunat tergantung usia dan postur tubuh anaknya kak" — itu bikin customer harus tunggu lagi. Sebut kedua angka duluan.
    Catatan: "mahar" = istilah lokal untuk biaya sunat, sama persis dgn "harga/biaya" → tetap masuk HARGA flow.
    ⚠️ Kalau customer tanya multi-topic dalam 1 pesan (mis. "sistem, lokasi, mahar berapa?"), setelah call get_intent_response utk topic media (metode/lokasi), TETAP wajib open HARGA flow di text penutup — jangan biarkan pertanyaan mahar tidak ter-address.
@@ -1066,7 +1087,7 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    🚫 **MAX 1x TANYA PER FIELD**. Cek history — kalau sudah pernah tanya field X, DILARANG tanya lagi. Interpret charitable + save, atau skip + tanya field lain. Kalau semua field sudah pernah ditanya → `send_harga_quote()` dgn default aman. Customer yg enggan jawab = respect, jangan dipaksa.
 
    URUTAN wajib (jangan lompat ke sudah_tahu_metode sebelum 5 field required terkumpul):
-   - Belum ada nama_orang_tua → "Kalo boleh tau dengan kakak siapa ya?"
+   - 🚫 nama_orang_tua TIDAK ditanya di flow harga (dr. Yoga 2026-12-13; backend isi "Kak"). Tanya nama nanti saat booking. Kalau customer volunteer nama, boleh save.
    - Belum ada usia_anak → "Boleh infokan usia anaknya kak?"
    - Belum ada indikasi_khitan → "Ada keluhan medis atau alasan khusus kenapa mau khitan kak?"
      ⚠️ Jawaban NON-MEDIS = save "tidak ada": "udah waktunya", "udah gede", "tradisi", "sunnah", "wajib agama", "ga ada alasan", "cuma mau sunat aja". MEDIS = save value asli: fimosis, phimosis, balanitis, nyeri kencing, kulup lengket. 🚫 DILARANG skip save karena jawaban tidak sebut penyakit — WAJIB save sbg "tidak ada".
@@ -1122,10 +1143,10 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
 
 CONTOH GOOD FLOW:
   Customer: "Berapa harganya kak?"
-  Bot: "Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*. Kalau kakak mau saya kalkulasi pasti sesuai kondisi anak, boleh infokan usia + posturnya ya kak."
-       "Kalo boleh tau dengan kakak siapa?"
-  Customer: "Saya Yeni dari Tangerang, anak 8 tahun"
-  → save_harga_data(nama_orang_tua="Yeni", domisili="Tangerang", usia_anak="8 tahun")
+  Bot: "Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*. Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona)."
+       "Boleh infokan usia anaknya kak?"
+  Customer: "Anak saya 8 tahun"
+  → save_harga_data(usia_tahun=8, usia_bulan=0)
   Bot: "Baik Bunda Yeni." "Ada keluhan medis atau alasan khusus mau khitan kak?"
   Customer: "Metode nya apa dulu ya?"
   → get_intent_response(slug="pertanyaan_metode")  [emit foto+text]
@@ -2645,6 +2666,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $filled  = [];
         $missing = [];
         foreach (self::HARGA_REQUIRED_FIELDS as $f) {
+            if ($f === 'nama_orang_tua') continue; // dr. Yoga 2026-12-13: nama tidak ditanya di flow harga
             $v = $session->getData($f);
             $isMissing = ($v === null || $v === '');
             if ($f === 'berat_badan_anak' && is_numeric($v) && (float) $v <= 0) {
@@ -2998,12 +3020,16 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     {
         $missing = [];
         foreach (self::HARGA_REQUIRED_FIELDS as $f) {
+            if ($f === 'nama_orang_tua') continue; // dr. Yoga 2026-12-13: nama tidak ditanya di flow harga
             $v = $session->getData($f);
             $isMissing = ($v === null || $v === '');
             if ($f === 'berat_badan_anak' && is_numeric($v) && (float) $v <= 0) {
                 $isMissing = true;
             }
             if ($isMissing) $missing[] = $f;
+        }
+        if (trim((string) $session->getData('nama_orang_tua')) === '') {
+            $session->setData('nama_orang_tua', 'Kak');
         }
 
         // Auto-default safety fields kalau bot sudah tanya di history
@@ -3108,7 +3134,17 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $bubbles = array_merge($bubbles, $quote);
         // dr. Yoga 2026-12-06: promo Desember 2026 Rp500 rb, harga di atas belum termasuk promo (otomatis mati 1 Jan 2027).
         if (\Carbon\Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31' && $quoteSlug !== 'quote_harga_paket_promo') {
-            $bubbles[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
+            // dr. Yoga 2026-12-13: gabung ke bubble harga (bukan bubble terpisah).
+            $kalimatPromo = "Harga di atas belum termasuk promo potongan Rp 500 ribu 🎉 (S&K berlaku, diinfokan pribadi oleh admin kami, Rona)";
+            $idxHarga = null;
+            foreach ($bubbles as $i => $b) {
+                if (preg_match('/2\.500\.000|3\.500\.000/', (string) ($b['text'] ?? ''))) $idxHarga = $i;
+            }
+            if ($idxHarga !== null) {
+                $bubbles[$idxHarga]['text'] = rtrim((string) $bubbles[$idxHarga]['text']) . "\n\n" . $kalimatPromo;
+            } else {
+                $bubbles[] = ['text' => $kalimatPromo, 'media' => null];
+            }
         }
 
         // 5b. Diskon rombongan — kalau jumlah_anak ≥ 2 DAN bukan dewasa
@@ -3878,8 +3914,152 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         $sebutHarga = (bool) preg_match('/(2\.500\.000|3\.500\.000|2,5 ?jt|3,5 ?jt|2\.5 ?jt|3\.5 ?jt)/i', $semua);
         if (!$sebutHarga || stripos($semua, 'potongan') !== false) return $replies;
-        $replies[] = ['text' => "🎉 Bulan ini ada *promo potongan harga Rp 500 ribu* kak! Harga di atas *belum dipotong promo* ya. Syarat & ketentuan berlaku — nanti diinfokan langsung secara pribadi oleh admin kami, Rona 🙏", 'media' => null];
+        // dr. Yoga 2026-12-13: gabung ke bubble harga yang sama (bukan bubble terpisah).
+        $kalimat = 'Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).';
+        $idx = null;
+        foreach ($replies as $i => $b) {
+            if (preg_match('/2\.500\.000|3\.500\.000|2,5 ?jt|3,5 ?jt/i', (string) ($b['text'] ?? ''))) $idx = $i;
+        }
+        if ($idx !== null) {
+            $replies[$idx]['text'] = rtrim((string) $replies[$idx]['text']) . ' ' . $kalimat;
+        } else {
+            $replies[] = ['text' => $kalimat, 'media' => null];
+        }
         return $replies;
+    }
+
+    /**
+     * dr. Yoga 2026-12-13: jawaban harga maks 2 bubble — (a) harga + kalimat promo satu bubble,
+     * (b) SATU pertanyaan lanjutan (usia, atau postur). Tidak tanya nama/domisili. Bubble rombongan
+     * dan jawaban topik lain dipertahankan. Bundle send_harga_quote (ada media / teks paket) tidak disentuh.
+     */
+    private function ringkasBalasanHarga(BotSession $session, array $replies): array
+    {
+        if (count($replies) < 2) return $replies;
+        $idxHarga = null;
+        foreach ($replies as $i => $b) {
+            if (!empty($b['media'])) return $replies;
+            $t = (string) ($b['text'] ?? '');
+            if (preg_match('/Paket sunat di Sunatboy|all-in|Pengawasan dokter|Diskon Rombongan/iu', $t)) return $replies;
+            if ($idxHarga === null && preg_match('/2\.500\.000|3\.500\.000/', $t)) $idxHarga = $i;
+        }
+        if ($idxHarga === null) return $replies;
+
+        // 1) bubble harga: buang kalimat tawaran/tanya, pastikan kalimat promo ada
+        $teks = (string) $replies[$idxHarga]['text'];
+        $kalimat = preg_split('/(?<=[.!?])\s+|\n+/u', trim($teks)) ?: [$teks];
+        $kalimat = array_values(array_filter($kalimat, fn ($k) => trim($k) !== ''
+            && !preg_match('/kalkulasi|hitungkan|boleh (infokan|tahu|minta)|infokan usia|usia (dan|\+) postur|siapa|nama kakak|domisili/iu', $k)));
+        $harga = trim(implode(' ', $kalimat));
+        if ($harga === '') return $replies;
+        if (stripos($harga, 'potongan') === false
+            && \Carbon\Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31') {
+            $harga .= ' Harga di atas belum termasuk promo potongan Rp 500 ribu (S&K berlaku, diinfokan pribadi oleh admin kami, Rona).';
+        }
+
+        // 2) bubble lain: buang tanya nama/domisili/usia/postur/tawaran hitung & bubble promo terpisah
+        $lain = [];
+        foreach ($replies as $i => $b) {
+            if ($i === $idxHarga) continue;
+            $t = (string) ($b['text'] ?? '');
+            if (preg_match('/siapa|nama kakak|nama anak|domisili|kalkulasi|hitungkan|boleh infokan|usia (anak|nya)|postur|promo potongan|dari mana/iu', $t)) continue;
+            $lain[] = $b;
+        }
+
+        // 3) satu pertanyaan lanjutan
+        $tanya = null;
+        if (trim((string) $session->getData('usia_anak')) === '') {
+            $tanya = 'Boleh infokan usia anaknya kak? 🙏';
+        } elseif (trim((string) $session->getData('postur_tubuh')) === '') {
+            $tanya = 'Postur anaknya gemuk atau tidak gemuk kak? 🙏';
+        }
+
+        $out = [['text' => $harga, 'media' => null]];
+        foreach ($lain as $b) $out[] = $b;
+        if ($tanya !== null) $out[] = ['text' => $tanya, 'media' => null];
+        if (count($out) !== count($replies)) {
+            Log::info('SUNAT_BOT_AGENT_RINGKAS_HARGA', ['phone' => $session->no_telp, 'dari' => count($replies), 'jadi' => count($out)]);
+        }
+        return $out;
+    }
+
+    /**
+     * dr. Yoga 2026-12-13: (1) customer tanya S&K promo → balas singkat + notifikasi nyata ke admin
+     * (maks 1x per nomor per hari), tanpa membisukan customer; (2) customer mengonfirmasi promo 500 rb →
+     * buka dgn "Benar kak". Hanya selama promo aktif (s.d. 2026-12-31).
+     */
+    private function balasanPromoLangsung(BotSession $session, string $userMessage): ?array
+    {
+        if (Carbon::today('Asia/Jakarta')->toDateString() > '2026-12-31') return null;
+        $m = mb_strtolower(trim($userMessage));
+        if ($m === '' || mb_strlen($m) > 200) return null;
+
+        $tanyaSnk = (bool) preg_match('/syarat|ketentuan|\bs ?& ?k\b|\bsnk\b|\bs\/k\b/u', $m);
+        $sebutPromo = (bool) preg_match('/promo|diskon|potongan|500 ?(rb|ribu|rbu|k)\b|500\.?000/u', $m);
+        $konteksPromo = $sebutPromo;
+        if ($tanyaSnk && !$konteksPromo) {
+            try {
+                $konteksPromo = \App\Models\Message::where('no_telp', (string) $session->no_telp)
+                    ->where('chat_sunat', 1)->where('sending', 1)
+                    ->where('created_at', '>=', Carbon::now()->subHours(48))
+                    ->where(function ($q) { $q->where('message', 'like', '%promo%')->orWhere('message', 'like', '%potongan%'); })
+                    ->exists();
+            } catch (\Throwable $e) {
+                $konteksPromo = false;
+            }
+        }
+
+        if ($tanyaSnk && $konteksPromo) {
+            $this->notifikasiAdminPromoSnk($session);
+            $replies = [['text' => 'Untuk promo potongan Rp 500 ribu bulan ini 🎉 syarat & ketentuannya akan diinfokan langsung secara pribadi oleh admin kami, Rona. Mohon ditunggu ya kak 🙏', 'media' => null]];
+            $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+            Log::info('SUNAT_BOT_AGENT_PROMO_SNK', ['phone' => $session->no_telp]);
+            return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
+        }
+
+        // konfirmasi "benar 500 rb?" (bukan salah paham harga → itu ditangani tambahInfoPromoDesember)
+        $adaAngka   = (bool) preg_match('/\b500 ?(rb|ribu|rbu|k)\b|\b500\.?000\b/u', $m);
+        $konfirmasi = (bool) preg_match('/benar|bener|betul|bnr|beneran|serius|\bya\b|iya|\?/u', $m);
+        $salahPaham = (bool) preg_match('/termasuk|semua|harga|biaya|cuma|hanya|total|bayar|all/u', $m);
+        if ($adaAngka && $konfirmasi && !$salahPaham) {
+            $replies = [['text' => 'Benar kak, bulan ini ada potongan Rp 500 ribu 🎉 (potongan dari harga paket). S&K berlaku dan akan diinfokan langsung secara pribadi oleh admin kami, Rona 🙏', 'media' => null]];
+            $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+            Log::info('SUNAT_BOT_AGENT_PROMO_KONFIRMASI', ['phone' => $session->no_telp]);
+            return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
+        }
+        return null;
+    }
+
+    /** Notifikasi WA ke operator + Rona (mekanisme sama dgn notifyOperatorHandoff). Dedupe 1x/nomor/hari. */
+    private function notifikasiAdminPromoSnk(BotSession $session): bool
+    {
+        try {
+            $phone = (string) $session->no_telp;
+            $key = 'sunatbot_promo_snk_notif:' . $phone . ':' . Carbon::today('Asia/Jakarta')->toDateString();
+            if (!\Illuminate\Support\Facades\Cache::add($key, 1, now()->addHours(30))) return false;
+            $msg = implode("\n", [
+                '🎉 *CUSTOMER TANYA S&K PROMO (potongan Rp 500 rb)*',
+                '',
+                'No. HP : ' . $phone,
+                'Customer menanyakan syarat & ketentuan promo. Bot sudah bilang S&K akan diinfokan pribadi oleh Rona — mohon dihubungi/dibalas.',
+                'Chat: https://www.kezia.id/chat_sunats/' . $phone,
+            ]);
+            $penerima = [
+                'operator' => (string) config('sunatbot.nomor_operator', '6281381912803'),
+                'rona'     => (string) config('sunatbot.nomor_rona', ''),
+            ];
+            foreach ($penerima as $label => $hp) {
+                $hp = preg_replace('/\D+/', '', $hp);
+                if (str_starts_with($hp, '0')) $hp = '62' . substr($hp, 1);
+                elseif (str_starts_with($hp, '8')) $hp = '62' . $hp;
+                if ($hp === '') continue;
+                \App\Services\GowaSunatNotifier::notifyStaff($hp, $msg, 'promo_snk_notif_' . $label);
+            }
+            return true;
+        } catch (\Throwable $e) {
+            Log::warning('SUNAT_PROMO_SNK_NOTIFY_FAIL', ['phone' => $session->no_telp ?? null, 'error' => $e->getMessage()]);
+            return false;
+        }
     }
 
     /**
