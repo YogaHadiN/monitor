@@ -674,6 +674,8 @@ class SunatBotAgent
         }
         $this->dobelPerluJawabUlang = false;
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
+        $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
+        $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -1314,6 +1316,7 @@ Pakai `lookup_knowledge` cuma kalau pertanyaan SPESIFIK yang TIDAK tercakup di F
 
 ═══ TEMPLATE FRASA YANG SERING DIPAKAI (penting — jangan tukar tempat) ═══
 - GREETING kosong (customer cuma "P" / "halo" / "hai" / "assalamualaikum" / "malam kak" / stiker) → balas CUKUP 1 BUBBLE (1 pesan saja, jangan dipecah), mis. "Halo kak 🙏 ada yang bisa dibantu soal sunat/khitan?" 🚫 JANGAN tanya usia/nama/domisili/data apa pun di balasan sapaan — tunggu customer menyebut keperluannya dulu; usia baru ditanya setelah jelas soal sunat. 🚫 Kalau sudah menyapa "Halo kak" di percakapan ini, JANGAN sapa "Halo kak" lagi di pesan berikutnya. JANGAN panggil redirect_ke_admin untuk sapaan saja — redirect hanya kalau customer jelas menanyakan hal di luar sunat (BPJS, dokter umum, gigi, USG, dll).
+- Customer MENGABARKAN status pasien/kedatangan (mis. "pasien a/n Azam sudah di klinik ya", "sudah sampai kak", "sudah di depan", "anak saya sudah daftar") → kamu TIDAK punya akses data pendaftaran/kedatangan/antrian. 🚫 DILARANG mengonfirmasi "sudah terdaftar"/"sudah tercatat"/"sudah kami terima" atau mengarang status apa pun. Panggil `handoff_to_admin(reason="customer mengabarkan pasien a/n ... sudah di klinik")` dan output text KOSONG (tool sudah membalas). (Review chat 2026-12-13 …7808: bot menjawab "pasien atas nama Azam sudah terdaftar" tanpa data.)
 - Customer BUKA dgn PERTANYAAN atau intent yg jelas (mis. "mau nanya seputar Sunatboy", "tertarik khitan", "berapa biaya", "buka jam berapa") → **JANGAN** balas "Silakan kak" / "Ada yang bisa dibantu?" — itu bertele-tele karena customer sudah nyatakan minat. LANGSUNG lanjut ke lead capture (nama+domisili) atau jawab pertanyaannya. Contoh:
     Customer: "Halo kak, mau nanya seputar Sunatboy dulu boleh?"
     Bot: ❌ "Halo kak 🙏 Silakan, ada yang bisa dibantu?"
@@ -3049,12 +3052,21 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $stillMissing = [];
             foreach ($missing as $f) {
                 if (isset($safetyDefaults[$f]) && $this->botAlreadyAskedField($f, (string) $session->no_telp)) {
-                    $session->setData($f, $safetyDefaults[$f]);
+                    $nilaiDefault = $safetyDefaults[$f];
+                    $alasan = 'bot-asked-once + customer-declined';
+                    // Review chat 2026-12-13 (…4662): bot tanya riwayat, customer jawab "Tidak ada",
+                    // tapi tercatat "belum dijawab" (agent tidak memanggil save_harga_data). Kalau
+                    // jawaban PERTAMA customer sesudah pertanyaan riwayat = negasi polos → itu jawaban.
+                    if ($f === 'riwayat_kesehatan' && $this->customerJawabNegasiRiwayat((string) $session->no_telp)) {
+                        $nilaiDefault = 'tidak ada';
+                        $alasan = 'customer-jawab-negasi-setelah-ditanya';
+                    }
+                    $session->setData($f, $nilaiDefault);
                     Log::info('SUNAT_BOT_AGENT_HARGA_AUTO_DEFAULT', [
                         'phone'   => $session->no_telp,
                         'field'   => $f,
-                        'default' => $safetyDefaults[$f],
-                        'reason'  => 'bot-asked-once + customer-declined',
+                        'default' => $nilaiDefault,
+                        'reason'  => $alasan,
                     ]);
                 } else {
                     $stillMissing[] = $f;
@@ -4187,6 +4199,102 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             Log::warning('SUNAT_BOT_AGENT_DOBEL_JAWAB_ULANG_GAGAL', ['phone' => $session->no_telp, 'err' => mb_substr($e->getMessage(), 0, 200)]);
             return null;
         }
+    }
+
+    /**
+     * Jawaban customer PERTAMA sesudah pertanyaan riwayat kesehatan terakhir dari bot berupa
+     * negasi polos ("Tidak ada", "gak ada kak") tanpa menyebut penyakit apa pun.
+     */
+    private function customerJawabNegasiRiwayat(string $noTelp): bool
+    {
+        try {
+            $msgs = \App\Models\Message::where('no_telp', $noTelp)
+                ->where('chat_sunat', 1)
+                ->orderByDesc('id')
+                ->limit(40)
+                ->get(['sending', 'message'])
+                ->reverse()
+                ->values();
+        } catch (\Throwable $e) {
+            return false;
+        }
+        $tanya = ['riwayat kesehatan', 'jantung, autisme', 'jantung autisme', 'kelainan pembekuan', 'riwayat penyakit'];
+        $jawabanPertama = null;
+        foreach ($msgs as $m) {
+            $t = mb_strtolower(trim((string) $m->message));
+            if ($t === '') continue;
+            if ((int) $m->sending === 1) {
+                foreach ($tanya as $ap) {
+                    if (str_contains($t, $ap)) { $jawabanPertama = ''; break; }
+                }
+            } elseif ($jawabanPertama === '') {
+                $jawabanPertama = $t;
+            }
+        }
+        if ($jawabanPertama === null || $jawabanPertama === '') return false;
+        if (mb_strlen($jawabanPertama) > 40) return false;
+        if (preg_match('/jantung|autis|pembekuan|hemofil|alergi|asma|diabet|gula|ginjal|epilep|kejang|darah|operasi|obat|sakit|penyakit/u', $jawabanPertama)
+            && !preg_match('/(tidak|tdk|gak|ga|nggak|ngga|engga) ada (penyakit|sakit|riwayat)\W*(kak|ka|dok)?\W*$/u', $jawabanPertama)) {
+            return false;
+        }
+        return (bool) preg_match('/^\W*(alhamdulillah\W*)?(tidak|tdk|gak|ga|gk|nggak|ngga|engga|enggak|tak|belum|blm|gaada|gada|aman|sehat|normal)\b/u', $jawabanPertama);
+    }
+
+    /**
+     * Review chat 2026-12-13 (…5505): agent mengirim intro Rona ("… dengan siapa Rona sedang
+     * berkomunikasi") DAN "Halo kak 🙏 ada yang bisa dibantu…" dalam balasan yang SAMA → dua sapaan.
+     * Kalau batch memuat intro Rona, buang bubble sapaan pendek / tanya nama sesudahnya.
+     */
+    private function buangSapaanSetelahIntroDalamBatch(BotSession $session, array $replies): array
+    {
+        $adaIntro = false;
+        $sisa = [];
+        $dibuang = 0;
+        foreach ($replies as $b) {
+            $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
+            if ($adaIntro && empty($b['media']) && $t !== '' && mb_strlen($t) <= 90
+                && (preg_match('/^(halo|hai|hallo|selamat (pagi|siang|sore|malam)|assalamu)[^?]*ada yang bisa (di|kami |saya |rona )?bantu/u', $t)
+                    || preg_match('/(dengan kak(ak)?|nama kak(ak)?)\b.*siapa|^(kalo|kalau|boleh)\b.*nama kak(ak)?/u', $t))) {
+                $dibuang++;
+                continue;
+            }
+            if (mb_stripos($t, 'rona sedang berkomunikasi') !== false) $adaIntro = true;
+            $sisa[] = $b;
+        }
+        if ($dibuang > 0) {
+            Log::info('SUNAT_BOT_AGENT_DROP_SAPAAN_DOBEL_BATCH', ['phone' => $session->no_telp, 'dibuang' => $dibuang]);
+        }
+        return $sisa === [] ? $replies : $sisa;
+    }
+
+    /**
+     * Review chat 2026-12-13 (…4928): "Dpt apa saja dan lokasi dimana" → template lokasi (alamat +
+     * maps) lalu agent menulis alamat + link maps LAGI di balasan yang sama (8 bubble). Dalam satu
+     * batch alamat klinik & link maps cukup sekali — bubble teks berikutnya yang hanya mengulang dibuang.
+     */
+    private function buangAlamatDobelDalamBatch(BotSession $session, array $replies): array
+    {
+        $adaAlamat = false;
+        $adaMaps = false;
+        $sisa = [];
+        $dibuang = 0;
+        foreach ($replies as $b) {
+            $t = mb_strtolower((string) ($b['text'] ?? ''));
+            $punyaAlamat = str_contains($t, 'bumi jati elok');
+            $punyaMaps = str_contains($t, 'maps.app.goo.gl') || str_contains($t, 'goo.gl/maps');
+            if (empty($b['media']) && ($punyaAlamat || $punyaMaps)
+                && (!$punyaAlamat || $adaAlamat) && (!$punyaMaps || $adaMaps)) {
+                $dibuang++;
+                continue;
+            }
+            $adaAlamat = $adaAlamat || $punyaAlamat;
+            $adaMaps = $adaMaps || $punyaMaps;
+            $sisa[] = $b;
+        }
+        if ($dibuang > 0) {
+            Log::info('SUNAT_BOT_AGENT_DROP_ALAMAT_DOBEL_BATCH', ['phone' => $session->no_telp, 'dibuang' => $dibuang]);
+        }
+        return $sisa === [] ? $replies : $sisa;
     }
 
     /**
