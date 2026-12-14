@@ -19,7 +19,7 @@ class WatzapService
         if ($phone === '' || $message === '') {
             return ['ok' => false, 'reason' => 'invalid_phone_or_message'];
         }
-        $response = Http::acceptJson()->timeout(30)->post('https://api.watzap.id/v1/waba_send_message', [
+        $response = Http::acceptJson()->timeout(30)->post('https://api.pingmoji.com/v1/waba_send_message', [
             'api_key'     => env('WATZAP_TOKEN'),
             'phone_no'    => $phone,
             'message'     => $message,
@@ -62,7 +62,7 @@ class WatzapService
             return ['ok' => false, 'reason' => 'wa_cutoff_active'];
         }
 
-        $response = Http::acceptJson()->post('https://api.watzap.id/v1/waba_send_message', [
+        $response = Http::acceptJson()->post('https://api.pingmoji.com/v1/waba_send_message', [
             'api_key'     => env('WATZAP_TOKEN'),
             'phone_no'    => $phone,
             'message'     => $message,
@@ -127,7 +127,7 @@ class WatzapService
             'payload' => $this->redactPayload($payload),
         ]);
 
-        $response = Http::acceptJson()->post('https://api.watzap.id/v1/waba_send_image_url', $payload);
+        $response = Http::acceptJson()->post('https://api.pingmoji.com/v1/waba_send_image_url', $payload);
 
         $body  = $this->safeJson($response->body());
         $apiOk = $response->ok() && $this->bodyIndicatesSuccess($body);
@@ -201,7 +201,7 @@ class WatzapService
             'caption' => mb_substr($caption, 0, 100),
         ]);
 
-        $response = Http::acceptJson()->post('https://api.watzap.id/v1/waba_send_file_url', $payload);
+        $response = Http::acceptJson()->post('https://api.pingmoji.com/v1/waba_send_file_url', $payload);
 
         $body  = $this->safeJson($response->body());
         $apiOk = $response->ok() && $this->bodyIndicatesSuccess($body);
@@ -266,7 +266,7 @@ class WatzapService
             'payload' => $this->redactPayload($payload),
         ]);
 
-        $response = Http::acceptJson()->post('https://api.watzap.id/v1/waba_send_file_url', $payload);
+        $response = Http::acceptJson()->post('https://api.pingmoji.com/v1/waba_send_file_url', $payload);
 
         $body  = $this->safeJson($response->body());
         $apiOk = $response->ok() && $this->bodyIndicatesSuccess($body);

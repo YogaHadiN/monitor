@@ -66,7 +66,7 @@ class WatzapHealth extends Command
     {
         try {
             $r = Http::acceptJson()->timeout(20)->retry(2, 2000)
-                ->post('https://api.watzap.id/v1/checking_key', ['api_key' => env('WATZAP_TOKEN')]);
+                ->post('https://api.pingmoji.com/v1/checking_key', ['api_key' => env('WATZAP_TOKEN')]);
         } catch (\Throwable $e) {
             return ['ok' => null, 'detail' => $e->getMessage()];
         }
@@ -85,7 +85,7 @@ class WatzapHealth extends Command
         if (Cache::has('watzap_set_webhook_try')) return false;
         Cache::put('watzap_set_webhook_try', 1, now()->addMinutes(30));
         try {
-            $r = Http::acceptJson()->timeout(20)->post('https://api.watzap.id/v1/set_webhook', [
+            $r = Http::acceptJson()->timeout(20)->post('https://api.pingmoji.com/v1/set_webhook', [
                 'api_key'      => env('WATZAP_TOKEN'),
                 'number_key'   => $numberKey ?: env('WATZAP_NUMBER_KEY'),
                 'endpoint_url' => $this->webhook,

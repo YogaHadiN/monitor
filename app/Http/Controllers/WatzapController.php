@@ -24,7 +24,7 @@ class WatzapController extends Controller
 
     public function cek_api(){
         $response = Http::acceptJson()
-            ->post('https://api.watzap.id/v1/checking_key', [
+            ->post('https://api.pingmoji.com/v1/checking_key', [
                 'api_key' => env('WATZAP_TOKEN'),
             ]);
 
@@ -37,7 +37,7 @@ class WatzapController extends Controller
     }
     public function get_webhook(){
 
-        $response = Http::post('https://api.watzap.id/v1/get_webhook', [
+        $response = Http::post('https://api.pingmoji.com/v1/get_webhook', [
             'api_key' => env('WATZAP_TOKEN'),
             'waba_id' => env('WATZAP_NUMBER_KEY'),
         ]);
@@ -51,7 +51,7 @@ class WatzapController extends Controller
         $endpointUrl = 'https://www.klinikjatielok.com/api/watzap/incoming';
 
         $response = Http::acceptJson()
-            ->post('https://api.watzap.id/v1/set_webhook', [
+            ->post('https://api.pingmoji.com/v1/set_webhook', [
                 'api_key'      => env('WATZAP_TOKEN'),
                 'number_key'   => env('WATZAP_NUMBER_KEY'),
                 'endpoint_url' => $endpointUrl,
