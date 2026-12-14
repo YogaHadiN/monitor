@@ -1092,6 +1092,7 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    - 🚫 nama_orang_tua TIDAK ditanya di flow harga (dr. Yoga 2026-12-13; backend isi "Kak"). Tanya nama nanti saat booking. Kalau customer volunteer nama, boleh save.
    - Belum ada usia_anak → "Boleh infokan usia anaknya kak?"
    - Belum ada indikasi_khitan → "Ada keluhan medis atau alasan khusus kenapa mau khitan kak?"
+     🚫 JANGAN tambah kalimat "kalau cuma mau sunat biasa…" — customer jadi bingung mengira ada "sunat biasa" vs metode lain (review 2026-12-14 …6467: "maksudnya sunat biasa gimna ya?"). Kalau mau memberi petunjuk, cukup: "Kalau tidak ada keluhan, jawab 'tidak ada' saja kak."
      ⚠️ Jawaban NON-MEDIS = save "tidak ada": "udah waktunya", "udah gede", "tradisi", "sunnah", "wajib agama", "ga ada alasan", "cuma mau sunat aja". MEDIS = save value asli: fimosis, phimosis, balanitis, nyeri kencing, kulup lengket. 🚫 DILARANG skip save karena jawaban tidak sebut penyakit — WAJIB save sbg "tidak ada".
    - Belum ada postur_tubuh → "Postur anaknya gemuk atau tidak gemuk kak?"
    - Belum ada riwayat_kesehatan → "Ada riwayat kesehatan khusus seperti jantung, autisme, kelainan pembekuan darah, atau lainnya kak?"
@@ -2796,7 +2797,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'ngga ada', 'nggak ada', 'engga ada', 'gada',
             'belum ada', 'blm ada', 'blum ada',
             'tidak', 'gak ', ' gak', 'ngga', 'nggak',
+            // Review chat 2026-12-14 (…0500 "Ngg ada"): singkatan ngg/ngk/gk tidak dikenali →
+            // riwayat ditolak NO_EVIDENCE, bot menggantung "saya lanjutkan hitung harga".
+            'ngg ada', 'ngk ada', 'gk ada', 'nggk ada', 'g ada',
         ];
+        // Jawaban berisi kata postur ("Tidak gemuk") = jawaban pertanyaan postur, bukan riwayat
+        // (review 2026-12-14 …6467: "Tidak gemuk" diulang setelah ditanya riwayat).
+        $polaPostur = '/gemuk|kurus|gendut|langsing|chubby|berisi|gempal|obesitas/u';
 
         // Ambil semua chat history (bot+customer) supaya bisa
         // pair "bot ask → customer answer".
@@ -2832,6 +2839,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                     }
                 }
             } elseif ($botAskedThisField) {
+                if ($field === 'riwayat_kesehatan' && preg_match($polaPostur, $text)) continue;
                 // dr. Yoga 2026-11-29: negasi hanya dihitung kalau datang SETELAH
                 // bot bertanya field ini (kasus ...3167: "Tidak ada" utk keluhan /
                 // "Tidak gemuk" utk postur ikut terhitung sbg jawaban riwayat).
@@ -4117,6 +4125,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             if (empty($b['media']) && $n !== '' && isset($terkirim[$n])) {
                 $dibuang[] = $n;
                 $maxIdDobel = max($maxIdDobel, $terkirim[$n]);
+                // Review chat 2026-12-14 (…6467): teks metode dibuang krn dobel tapi foto
+                // pengantarnya tetap terkirim → 2 gambar beruntun tanpa keterangan. Buang juga
+                // bubble media-tanpa-teks tepat sebelum teks dobel itu.
+                $prev = end($sisa);
+                if ($prev !== false && !empty($prev['media']) && trim((string) ($prev['text'] ?? '')) === '') {
+                    array_pop($sisa);
+                }
                 continue;
             }
             $sisa[] = $b;
@@ -4233,11 +4248,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         if ($jawabanPertama === null || $jawabanPertama === '') return false;
         if (mb_strlen($jawabanPertama) > 40) return false;
+        // Review chat 2026-12-14 (…6467): "Tidak gemuk" (jawaban postur yg diulang) ≠ jawaban riwayat.
+        if (preg_match('/gemuk|kurus|gendut|langsing|chubby|berisi|gempal|obesitas/u', $jawabanPertama)) return false;
         if (preg_match('/jantung|autis|pembekuan|hemofil|alergi|asma|diabet|gula|ginjal|epilep|kejang|darah|operasi|obat|sakit|penyakit/u', $jawabanPertama)
             && !preg_match('/(tidak|tdk|gak|ga|nggak|ngga|engga) ada (penyakit|sakit|riwayat)\W*(kak|ka|dok)?\W*$/u', $jawabanPertama)) {
             return false;
         }
-        return (bool) preg_match('/^\W*(alhamdulillah\W*)?(tidak|tdk|gak|ga|gk|nggak|ngga|engga|enggak|tak|belum|blm|gaada|gada|aman|sehat|normal)\b/u', $jawabanPertama);
+        return (bool) preg_match('/^\W*(alhamdulillah\W*)?(tidak|tdk|gak|ga|gk|g|ngg|nggk|ngk|nggak|ngga|engga|enggak|tak|belum|blm|gaada|gada|aman|sehat|normal)\b/u', $jawabanPertama);
     }
 
     /**
