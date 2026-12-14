@@ -71,6 +71,9 @@ class SunatBotAgent
 
     private ?string $contextPhone = null;
 
+    /** dr. Yoga 2026-12-15: diset toolGetIntentResponse kalau video bius sudah pernah dikirim ke customer ini → jawaban cukup 1 kalimat. */
+    private bool $biusSudahDikirim = false;
+
     public function setContext(?string $noTelp): void
     {
         $this->contextPhone = $noTelp !== '' ? $noTelp : null;
@@ -90,6 +93,13 @@ class SunatBotAgent
     {
         $this->setContext($session->no_telp ?? null);
         $this->currentUserMessage = $userMessage;
+        $this->biusSudahDikirim = false;
+
+        // dr. Yoga 2026-12-15 ('klik ulang pendek'): customer klik iklan lagi (pesan start iklan)
+        // padahal harga sudah dikirim <24 jam → balas singkat saja, jangan kirim ulang promo bius/testimoni.
+        if ($ringkas = $this->balasanKlikIklanUlang($session, $userMessage)) {
+            return $ringkas;
+        }
 
         // dr. Yoga 2026-12-13: tanya S&K promo → jawab singkat + notifikasi nyata ke admin (Rona);
         // konfirmasi "benar promo 500 rb?" → buka dgn "Benar kak". Bot tetap menjawab pertanyaan berikutnya.
@@ -665,6 +675,7 @@ class SunatBotAgent
         $replies = $this->rewriteTelegramLinks($replies);
         $replies = $this->gantiOpenerHargaTanpaAngka($session, $replies);
         $replies = $this->tambahInfoPromoDesember($replies);
+        $replies = $this->rapikanBalasanBius($replies, $mediaSlugRendered);
         $replies = $this->ringkasBalasanHarga($session, $replies);
         $this->dobelPerluJawabUlang = false;
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
@@ -1894,6 +1905,16 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // ({{tanggal}}, {{jam}}, {{nama_anak}}, dst) tetap di-handle
         // SunatBotEngine.substituteVariables — agent tidak render
         // template booking/harga.
+        // dr. Yoga 2026-12-15 ('ringkas bius'): video bius sudah pernah dikirim ke customer →
+        // jawab 1 kalimat pendek saja (tanpa video, tanpa ulang kalimat template).
+        if ($slug === 'pertanyaan_jarum_bius' && $this->biusVideoSudahDikirim((string) $this->contextPhone)) {
+            $this->biusSudahDikirim = true;
+            return [[
+                'ok' => true, 'slug' => $slug, 'bubble_count' => 1,
+                'note' => 'Jawaban singkat SUDAH terkirim (video bius sudah pernah dikirim). Output text KOSONG di turn ini - JANGAN ulang/parafrase.',
+            ], [['text' => self::BIUS_RINGKAS_TEXT, 'media' => null]]];
+        }
+
         $template  = $this->substituteFaqPlaceholders($template);
         $sentences = $this->splitSentences($template);
         $media     = method_exists($intent, 'mediaList') ? $intent->mediaList() : [];
@@ -3107,7 +3128,14 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // 1. Edukasi metode (foto teknoklamp + text) — customer perlu tau
         //    metode sebelum lihat harga supaya bisa evaluate value.
         //    Skip kalau sudah dirender di turn sebelumnya.
-        if (!in_array('pertanyaan_metode', $shown, true)) {
+        // dr. Yoga 2026-12-15 ('skip metode'): kalau konten metode sudah dikirim ke customer
+        // <24 jam lalu, paket harga langsung ke harga (tanpa kirim ulang foto+teks metode).
+        // Ini membatasi rule 2026-08-16 (re-send metode) hanya utk >24 jam.
+        $skipMetode = $this->metodeSudahDikirim24Jam((string) $session->no_telp);
+        if ($skipMetode) {
+            Log::info('SUNAT_BOT_AGENT_SKIP_METODE', ['phone' => $session->no_telp]);
+        }
+        if (!$skipMetode && !in_array('pertanyaan_metode', $shown, true)) {
             [$_, $metode] = $this->toolGetIntentResponse('pertanyaan_metode');
             $bubbles = array_merge($bubbles, $metode);
             $this->recordSlugShown($session, 'pertanyaan_metode');
@@ -3946,6 +3974,125 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $replies[] = ['text' => $kalimat, 'media' => null];
         }
         return $replies;
+    }
+
+    private const BIUS_RINGKAS_TEXT = 'Nyaman kak, anak biasanya tidak menyadari prosesnya — videonya sudah kami kirim di atas ya 🙏';
+
+    /** Pesan outgoing bot ke customer dlm N jam terakhir yg cocok dgn pola LIKE (chat_sunat). */
+    private function pernahKirimKeCustomer(string $phone, array $likes, ?int $jam): bool
+    {
+        if ($phone === '') return false;
+        try {
+            $q = \App\Models\Message::where('no_telp', $phone)->where('chat_sunat', 1)->where('sending', 1);
+            if ($jam !== null) $q->where('created_at', '>=', Carbon::now()->subHours($jam));
+            $q->where(function ($w) use ($likes) {
+                foreach ($likes as $l) $w->orWhere('message', 'like', $l);
+            });
+            return $q->exists();
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** dr. Yoga 2026-12-15: konten metode (teknoklamp) sudah dikirim <24 jam lalu? */
+    private function metodeSudahDikirim24Jam(string $phone): bool
+    {
+        return $this->pernahKirimKeCustomer($phone, ['%metode teknoklamp kak%', '%penjelasan metode teknoklamp%'], 24);
+    }
+
+    /** dr. Yoga 2026-12-15: video bius sudah pernah dikirim ke customer ini? */
+    private function biusVideoSudahDikirim(string $phone): bool
+    {
+        return $this->pernahKirimKeCustomer($phone, ['%video ekspresi anak saat proses pembiusan%'], null);
+    }
+
+    /** dr. Yoga 2026-12-15: harga sudah dikirim ke customer <24 jam lalu? */
+    private function hargaSudahDikirim24Jam(BotSession $session): bool
+    {
+        return $this->pernahKirimKeCustomer((string) $session->no_telp, ['%2.500.000%', '%3.500.000%'], 24);
+    }
+
+    /**
+     * dr. Yoga 2026-12-15 ('klik ulang pendek'): pesan start iklan (CTWA) diulang setelah harga
+     * terkirim <24 jam → balas 1 kalimat singkat, tanpa promo bius/testimoni.
+     */
+    private function balasanKlikIklanUlang(BotSession $session, string $userMessage): ?array
+    {
+        $m = trim(mb_strtolower($userMessage));
+        if ($m === '' || mb_strlen($m) > 80) return null;
+        $pola = '/^(hello|hallo|halo|hi|hai)?[!,.\s]*(can i get (some )?more info(rmation)? on this|i(\'d| would) like more info(rmation)?( on this)?|bisa (saya )?(minta|dapat|dapatkan) info(rmasi)?( lebih lanjut)?( tentang| mengenai| soal)? ini|saya (ingin|mau) tahu lebih (banyak|lanjut)( tentang ini)?)[?!.\s]*$/u';
+        if (!preg_match($pola, $m)) return null;
+        if (!$this->hargaSudahDikirim24Jam($session)) return null;
+
+        $replies = [['text' => 'Ada yang ingin ditanyakan lagi kak?', 'media' => null]];
+        $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+        Log::info('SUNAT_BOT_AGENT_KLIK_ULANG_PENDEK', ['phone' => $session->no_telp]);
+        return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
+    }
+
+    /**
+     * dr. Yoga 2026-12-15 ('ringkas bius'): hanya utk intent pertanyaan_jarum_bius.
+     *  - buang kalimat berulang dalam satu balasan (identik / topik sama: "sangat nyaman…tidak menyadari",
+     *    "sibuk main PS/nonton");
+     *  - kalau video bius sudah pernah dikirim: sisakan HANYA 1 kalimat singkat (bubble bertopik bius lain dibuang).
+     */
+    private function rapikanBalasanBius(array $replies, array $mediaSlugRendered): array
+    {
+        if (!in_array('pertanyaan_jarum_bius', $mediaSlugRendered, true)) return $replies;
+
+        // Topik sempit supaya kalimat template asli (injeksi halus, 'kunci sunat menyenangkan') tidak ikut terbuang.
+        $topik = function (string $t): ?string {
+            $l = mb_strtolower($t);
+            if (preg_match('/main ps|\bps\b|nonton|playstation/u', $l)) return 'ps';
+            if (preg_match('/sangat nyaman|tidak menyadari|tidak sadar/u', $l)) return 'nyaman';
+            return null;
+        };
+        // Utk mode 1-kalimat: semua bubble bertopik bius dianggap ulangan.
+        $topikLuas = fn (string $t): bool => (bool) preg_match('/bius|nyaman|menyadari|main ps|\bps\b|nonton|suntik|jarum|injeksi/u', mb_strtolower($t));
+        $norm = fn (string $t) => trim((string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower($t)));
+
+        $out = [];
+        $seenKey = [];
+        $seenTopik = [];
+        $ringkasSudah = false;
+        foreach ($replies as $b) {
+            $text = trim((string) ($b['text'] ?? ''));
+            if ($text === '') { $out[] = $b; continue; } // media-only: biarkan
+
+            if ($this->biusSudahDikirim) {
+                if ($text === self::BIUS_RINGKAS_TEXT) {
+                    if ($ringkasSudah) continue;
+                    $ringkasSudah = true;
+                    $out[] = $b;
+                    continue;
+                }
+                if ($topikLuas($text)) continue; // ulangan bius → buang
+                $out[] = $b;
+                continue;
+            }
+
+            $kalimat = preg_split('/(?<=[.!?])\s+|\n+/u', $text) ?: [$text];
+            $keep = [];
+            foreach ($kalimat as $k) {
+                $k = trim($k);
+                if ($k === '') continue;
+                $key = $norm($k);
+                $tp = $topik($k);
+                // video-intro ("Berikut kami kirimkan video …") bukan ulangan, tapi topik 'ps' di template asli
+                // muncul sekali; ulangan topik yg sama dari parafrase agent dibuang.
+                if (isset($seenKey[$key]) || ($tp !== null && isset($seenTopik[$tp]))) continue;
+                $seenKey[$key] = true;
+                if ($tp !== null) $seenTopik[$tp] = true;
+                $keep[] = $k;
+            }
+            if ($keep === []) continue;
+            $b['text'] = implode(' ', $keep);
+            $out[] = $b;
+        }
+        if (count($out) !== count($replies) || $this->biusSudahDikirim) {
+            Log::info('SUNAT_BOT_AGENT_RINGKAS_BIUS', ['dari' => count($replies), 'jadi' => count($out), 'sudah_kirim' => $this->biusSudahDikirim]);
+        }
+        return $out;
     }
 
     /**
