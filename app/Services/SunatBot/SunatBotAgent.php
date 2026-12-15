@@ -4213,7 +4213,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             ]);
             $penerima = [
                 'operator' => (string) config('sunatbot.nomor_operator', '6281381912803'),
-                'rona'     => (string) config('sunatbot.nomor_rona', ''),
+                'rona'     => (string) config('sunatbot.nomor_rona_notif', '62895369269190'),
             ];
             foreach ($penerima as $label => $hp) {
                 $hp = preg_replace('/\D+/', '', $hp);

@@ -8,6 +8,9 @@ return [
     // via bot dulu, bukan langsung ke HP Rona pribadi. Override lewat
     // env kalau perlu direct-ke-Rona untuk env non-produksi.
     'nomor_rona'    => env('SUNATBOT_NOMOR_RONA', '6282278065959'),
+    // Nomor HP Rona PRIBADI untuk NOTIFIKASI staf (handoff, booking baru, S&K promo).
+    // dr. Yoga 2026-12-15: notifikasi sebelumnya terkirim ke nomor sunatboy (bot sendiri), Rona tidak menerima.
+    'nomor_rona_notif' => env('SUNATBOT_NOMOR_RONA_NOTIF', '62895369269190'),
     // Nomor tujuan redirect KLINIK UTAMA (Wablas) saat customer ketik
     // "sunat"/"khitan" — pointing ke HP Rona pribadi (62895369269190)
     // per instruksi dr. Yoga 2026-09-17 (sementara ini, sampai bot AI

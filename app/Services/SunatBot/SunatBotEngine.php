@@ -1696,7 +1696,7 @@ class SunatBotEngine
 
             $recipients = [
                 'operator' => (string) config('sunatbot.nomor_operator', '6281381912803'),
-                'rona'     => (string) config('sunatbot.nomor_rona', ''),
+                'rona'     => (string) config('sunatbot.nomor_rona_notif', '62895369269190'),
             ];
 
             foreach ($recipients as $label => $phone) {
@@ -2209,7 +2209,7 @@ class SunatBotEngine
 
             $recipients = [
                 'operator' => (string) config('sunatbot.nomor_operator', '6281381912803'),
-                'rona'     => (string) config('sunatbot.nomor_rona', ''),
+                'rona'     => (string) config('sunatbot.nomor_rona_notif', '62895369269190'),
             ];
 
             foreach ($recipients as $label => $phone) {
