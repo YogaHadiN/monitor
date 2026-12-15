@@ -687,6 +687,9 @@ class SunatBotAgent
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
         $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
         $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
+        // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
+        // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
+        $replies = $this->tambahInfoPromoDesember($replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
