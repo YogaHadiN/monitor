@@ -2768,6 +2768,12 @@ class QiscusController extends Controller
                 $message .= '⏰ *Cara Daftar Online*' . PHP_EOL;
                 $message .= 'Window daftar online: mulai jam *07:00 pagi* sampai *1 jam sebelum jam mulai praktek* pada hari yang sama.' . PHP_EOL;
                 $message .= 'Contoh: praktek mulai jam 17:00 → daftar online jam 07:00 - 16:00 di hari itu.' . PHP_EOL;
+                // dr. Yoga 2026-12-15: Poli Gigi tidak melalui Mobile JKN.
+                $message .= PHP_EOL;
+                $message .= '🚫 *Daftar Poli Gigi TIDAK BISA lewat Mobile JKN*' . PHP_EOL;
+                $message .= 'Pendaftaran online dokter gigi *HARUS lewat Telegram atau web* (pasien BPJS juga):' . PHP_EOL;
+                $message .= '• Telegram: https://t.me/klinikjatielokbot' . PHP_EOL . '• Web: https://www.klinikjatielok.com/daftar_online' . PHP_EOL . '(berlaku untuk jadwal *drg. Michel*)' . PHP_EOL;
+                $message .= 'Jadwal *drg. Ika*: tidak ada daftar online, silakan datang langsung ke klinik saat jam mulai praktik.' . PHP_EOL;
             }
 
             if ( $param == 1 ) {

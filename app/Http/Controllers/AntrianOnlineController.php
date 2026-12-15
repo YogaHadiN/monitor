@@ -297,7 +297,7 @@ class AntrianOnlineController extends Controller
             if (!$pp) return null;
             $jam = substr((string) $pp->jam_mulai, -8, 5);
             if (in_array((int) $pp->staf_id, self::STAF_DRG_MICHEL, true)) {
-                return 'Pendaftaran Poli Gigi (drg. Michel) tidak melalui Mobile JKN. Silakan daftar online lewat Telegram t.me/klinikjatielokbot atau web www.klinikjatielok.com/daftar_online';
+                return 'Daftar Poli Gigi TIDAK BISA lewat Mobile JKN. Pendaftaran online dokter gigi HARUS lewat Telegram t.me/klinikjatielokbot atau web www.klinikjatielok.com/daftar_online';
             }
             if (in_array((int) $pp->staf_id, self::STAF_DRG_IKA, true)) {
                 return 'Poli Gigi (drg. Ika) tidak menerima pendaftaran online. Silakan datang langsung ke Klinik Jati Elok saat jam mulai praktik (' . $jam . ' WIB).';
