@@ -295,7 +295,7 @@ class SunatBotAgent
                 // (kasus …8808 dikirimi alamat tanpa diminta).
                 if ($toolName === 'get_intent_response'
                     && trim((string) ($args['slug'] ?? '')) === 'pertanyaan_lokasi'
-                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya/u', mb_strtolower((string) $this->currentUserMessage))) {
+                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya|\bmn\b|daerah mana|sebelah mana|(tangerang|tangsel|parung|legok|pagedangan)\s*(mana|mn)\b/u', mb_strtolower((string) $this->currentUserMessage))) {
                     Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_LOKASI', ['phone' => $session->no_telp]);
                     $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan lokasi/alamat di pesan ini. JANGAN kirim alamat/maps. Jawab hanya yang ditanya.'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
@@ -690,6 +690,9 @@ class SunatBotAgent
         // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
         // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
         $replies = $this->tambahInfoPromoDesember($replies);
+        // auto-improve 2026-12-16 (kasus …7808): konfirmasi booking menulis "Kamis, 22 Desember 2026"
+        // padahal Selasa → customer bingung. Nama hari dihitung ulang dari tanggalnya.
+        $replies = $this->koreksiNamaHari($replies);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -786,7 +789,7 @@ class SunatBotAgent
 Kamu adalah CS WhatsApp klinik sunat anak SunatBoy (Klinik Jati Elok, Tangerang).
 Bicaranya santai, ramah, natural — seperti staf admin manusia. Jawab langsung dari FAKTA di bawah, paraphrase bebas, JANGAN ubah angka/nama/detail teknis.
 
-📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ Pendaftaran/booking sunat online MINIMAL H-1 (paling cepat besok). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), di flow APA PUN (termasuk sedang tanya harga), LANGSUNG panggil save_booking_data dgn tanggal hari ini — backend otomatis handoff ke admin manusia; JANGAN abaikan, JANGAN lanjut tanya usia/postur dulu, JANGAN janjikan slot hari ini & JANGAN tolak sendiri. "Minggu besok" / "hari minggu besok" / "minggu ini" = HARI MINGGU (Ahad) TERDEKAT setelah hari ini, BUKAN +7 hari (kasus ...3005 2026-12-11: "minggu besok" diartikan 18 Des, padahal maksudnya Minggu 13 Des). Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
+📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ Pendaftaran/booking sunat online MINIMAL H-1 (paling cepat besok). Aturan H-1 HANYA menolak HARI INI — tanggal besok atau lebih (mis. "tgl 24 sampai 27") BISA dibooking online: JANGAN jawab "belum bisa dipastikan karena minimal H-1". Customer sebut RENTANG tanggal → panggil save_booking_data dgn tanggal PERTAMA rentang itu untuk cek jam kosong, tawarkan, dan bilang tanggal lain di rentang itu juga bisa dicek (kasus …7285 2026-12-15). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), di flow APA PUN (termasuk sedang tanya harga), LANGSUNG panggil save_booking_data dgn tanggal hari ini — backend otomatis handoff ke admin manusia; JANGAN abaikan, JANGAN lanjut tanya usia/postur dulu, JANGAN janjikan slot hari ini & JANGAN tolak sendiri. "Minggu besok" / "hari minggu besok" / "minggu ini" = HARI MINGGU (Ahad) TERDEKAT setelah hari ini, BUKAN +7 hari (kasus ...3005 2026-12-11: "minggu besok" diartikan 18 Des, padahal maksudnya Minggu 13 Des). Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
 
 🎯 PRIORITAS JAWAB (review 2026-12-10): kalau pesan customer terakhir berisi PERTANYAAN (mis. "jadi 2jt ya kak?") atau info rencana, bubble PERTAMA kamu wajib menjawab/mengakui itu — baru boleh lanjut minta data. DILARANG membalas pertanyaan customer hanya dengan minta nama/domisili/tanggal. Data yang sudah kamu tanyakan dan tidak dijawab customer JANGAN ditanya lagi. Rencana waktu yang sudah disebut customer di history ("habis lebaran", "liburan sekolah", "bulan depan") = pertanyaan "kapan" SUDAH terjawab → jangan tanya "rencananya kapan" lagi, cukup akui ("Siap kak, habis lebaran ya 🙏").
 
@@ -1694,9 +1697,24 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     private function customerMentionedDate(BotSession $session): bool
     {
         $texts = [(string) ($this->currentUserMessage ?? '')];
-        $hist = (array) ($session->agent_history ?? []);
-        foreach (array_slice(array_reverse($hist), 0, 12) as $h) {
-            if (($h['role'] ?? '') === 'user') $texts[] = (string) ($h['content'] ?? '');
+        $hist = $session->agent_history ?? [];
+        if (is_string($hist)) $hist = json_decode($hist, true) ?: [];
+        foreach (array_slice(array_reverse((array) $hist), 0, 12) as $h) {
+            if (($h['role'] ?? '') === 'user') $texts[] = is_string($h['content'] ?? null) ? $h['content'] : '';
+        }
+        // auto-improve 2026-12-16 (kasus …7808): agent_history berisi banyak bubble bot, jadi
+        // "Untuk tgl 22 ka?" beberapa pesan sebelumnya sudah keluar jendela → tanggal dibuang &
+        // bot tanya tanggal lagi. Tambah 12 pesan customer terakhir (24 jam) dari tabel messages.
+        try {
+            $phone = (string) $session->no_telp;
+            if ($phone !== '') {
+                $rows = \App\Models\Message::where('no_telp', $phone)->where('chat_sunat', 1)->where('sending', 0)
+                    ->where('created_at', '>=', Carbon::now()->subHours(24))
+                    ->orderByDesc('id')->limit(12)->pluck('message');
+                foreach ($rows as $m) $texts[] = (string) $m;
+            }
+        } catch (\Throwable $e) {
+            // abaikan — fallback ke agent_history saja
         }
         $t = mb_strtolower(implode(' ', $texts));
         $pola = '/\b(\d{1,2}\s*[\/\-.]\s*\d{1,2}|tgl|tanggal|tanggal\s*\d|\d{1,2}\s*(jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)[a-z]*|'
@@ -3975,6 +3993,44 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $replies[$idx]['text'] = rtrim((string) $replies[$idx]['text']) . ' ' . $kalimat;
         } else {
             $replies[] = ['text' => $kalimat, 'media' => null];
+        }
+        return $replies;
+    }
+
+    /**
+     * auto-improve 2026-12-16 (kasus …7808): LLM mengarang nama hari di konfirmasi booking
+     * ("Kamis, 22 Desember 2026" padahal Selasa). Koreksi deterministik dari tanggalnya.
+     */
+    private function koreksiNamaHari(array $replies): array
+    {
+        $bulan = ['januari' => 1, 'februari' => 2, 'maret' => 3, 'april' => 4, 'mei' => 5, 'juni' => 6, 'juli' => 7, 'agustus' => 8, 'september' => 9, 'oktober' => 10, 'november' => 11, 'desember' => 12];
+        $namaHari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        $hariRe = "(Senin|Selasa|Rabu|Kamis|Jum'?at|Sabtu|Minggu|Ahad)";
+        $blnRe = '(' . implode('|', array_keys($bulan)) . ')';
+        $benar = function (string $d, string $b, string $y) use ($bulan, $namaHari): ?string {
+            $mo = $bulan[mb_strtolower($b)] ?? null;
+            if ($mo === null || !checkdate($mo, (int) $d, (int) $y)) return null;
+            return $namaHari[Carbon::create((int) $y, $mo, (int) $d)->dayOfWeek];
+        };
+        $sama = fn (string $a, string $b) => str_replace(["'", 'ahad'], ['', 'minggu'], mb_strtolower($a)) === mb_strtolower($b);
+        foreach ($replies as $i => $r) {
+            $t = $r['text'] ?? null;
+            if (!is_string($t) || $t === '') continue;
+            // "Kamis, 22 Desember 2026"
+            $t = preg_replace_callback('/\b' . $hariRe . '(,?\s+)(\d{1,2})\s+' . $blnRe . '\s+(\d{4})/iu', function ($m) use ($benar, $sama) {
+                $h = $benar($m[3], $m[4], $m[5]);
+                if ($h === null || $sama($m[1], $h)) return $m[0];
+                Log::info('SUNAT_BOT_NAMA_HARI_DIKOREKSI', ['tertulis' => $m[1], 'benar' => $h, 'tanggal' => "$m[3] $m[4] $m[5]"]);
+                return $h . $m[2] . $m[3] . ' ' . $m[4] . ' ' . $m[5];
+            }, $t) ?? $t;
+            // "22 Desember 2026 itu hari Kamis" / "22 Desember 2026 (Kamis)"
+            $t = preg_replace_callback('/(\d{1,2})\s+' . $blnRe . '\s+(\d{4})(\s+(?:itu\s+)?(?:jatuh\s+(?:pada\s+)?)?hari\s+|\s*\(\s*)' . $hariRe . '\b/iu', function ($m) use ($benar, $sama) {
+                $h = $benar($m[1], $m[2], $m[3]);
+                if ($h === null || $sama($m[5], $h)) return $m[0];
+                Log::info('SUNAT_BOT_NAMA_HARI_DIKOREKSI', ['tertulis' => $m[5], 'benar' => $h, 'tanggal' => "$m[1] $m[2] $m[3]"]);
+                return $m[1] . ' ' . $m[2] . ' ' . $m[3] . $m[4] . $h;
+            }, $t) ?? $t;
+            $replies[$i]['text'] = $t;
         }
         return $replies;
     }
