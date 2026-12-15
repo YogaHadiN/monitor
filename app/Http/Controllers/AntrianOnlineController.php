@@ -269,6 +269,45 @@ class AntrianOnlineController extends Controller
      * Hanya untuk poli umum (001)
      * Banyak validasi aturan BPJS & operasional klinik
      */
+    /** Staf dokter gigi (dr. Yoga 2026-12-15). */
+    private const STAF_DRG_MICHEL = [111, 156];
+    private const STAF_DRG_IKA    = [16];
+
+    /**
+     * Pesan arahan untuk pendaftaran poli gigi lewat Mobile JKN, berdasarkan dokter gigi
+     * yang jaga di tanggal & jam praktik yang dipilih. null = pakai alur lama.
+     */
+    private function arahanPoliGigiMobileJkn(?string $tanggal, ?string $jampraktek): ?string
+    {
+        try {
+            $tanggal = $tanggal ?: date('Y-m-d');
+            $pps = \App\Models\PetugasPemeriksa::whereDate('tanggal', $tanggal)
+                ->where('tipe_konsultasi_id', 2)
+                ->orderBy('jam_mulai')
+                ->get(['staf_id', 'jam_mulai', 'jam_akhir']);
+            if ($pps->isEmpty()) return null;
+            $pp = null;
+            if ($jampraktek && preg_match('/(\d{1,2}):(\d{2})/', $jampraktek, $m)) {
+                $mulai = sprintf('%02d:%02d', $m[1], $m[2]);
+                $pp = $pps->first(fn ($x) => substr((string) $x->jam_mulai, -8, 5) === $mulai);
+            }
+            if (!$pp) {
+                $pp = $pps->first(fn ($x) => in_array((int) $x->staf_id, array_merge(self::STAF_DRG_MICHEL, self::STAF_DRG_IKA), true));
+            }
+            if (!$pp) return null;
+            $jam = substr((string) $pp->jam_mulai, -8, 5);
+            if (in_array((int) $pp->staf_id, self::STAF_DRG_MICHEL, true)) {
+                return 'Pendaftaran Poli Gigi (drg. Michel) tidak melalui Mobile JKN. Silakan daftar online lewat Telegram t.me/klinikjatielokbot atau web www.klinikjatielok.com/daftar_online';
+            }
+            if (in_array((int) $pp->staf_id, self::STAF_DRG_IKA, true)) {
+                return 'Poli Gigi (drg. Ika) tidak menerima pendaftaran online. Silakan datang langsung ke Klinik Jati Elok saat jam mulai praktik (' . $jam . ' WIB).';
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('MOBILE_JKN_GIGI_ARAHAN_GAGAL', ['err' => $e->getMessage()]);
+        }
+        return null;
+    }
+
     public function ambil_antrean(\Illuminate\Http\Request $req)
     {
 
@@ -308,6 +347,25 @@ class AntrianOnlineController extends Controller
             }
             $this->tandaiDipakaiMobileJkn($existing, $nomorkartu, $nohp);
             return Response::json($this->buildAmbilAntreanResponse($existing), 200);
+        }
+
+        /**
+         * Poli gigi via Mobile JKN (dr. Yoga 2026-12-15): tidak diterima di Mobile JKN.
+         * - drg. Michel jaga  → arahkan daftar online via Telegram / web.
+         * - drg. Ika jaga     → arahkan datang langsung saat jam mulai praktik.
+         * Dokter gigi lain → alur lama.
+         */
+        if ($kodepoli === '002') {
+            $arahan = $this->arahanPoliGigiMobileJkn($tanggalperiksa, $jampraktek);
+            if ($arahan !== null) {
+                \Log::info('MOBILE_JKN_GIGI_DIARAHKAN', ['nomorkartu' => $nomorkartu, 'tanggal' => $tanggalperiksa, 'pesan' => $arahan]);
+                return Response::json([
+                    'metadata' => [
+                        'message' => $arahan,
+                        'code'    => 201
+                    ]
+                ], 201);
+            }
         }
 
         /**
