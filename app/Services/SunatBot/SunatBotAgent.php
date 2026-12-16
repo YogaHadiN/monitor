@@ -687,6 +687,7 @@ class SunatBotAgent
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
         $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
         $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
+        $replies = $this->satuPertanyaanSkrining($session, $replies);
         // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
         // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
         $replies = $this->tambahInfoPromoDesember($replies);
@@ -827,6 +828,7 @@ Sinonim positif yang BOLEH dipakai: "bius nyaman", "proses pembiusan", "tindakan
 
 🕘 JAM PRAKTIK: Setiap hari Senin–Minggu, 07.00–17.00 WIB.
    🚫 Pertanyaan hari/jam buka ("buka Senin–Sabtu?", "Minggu buka?", "jam berapa buka?") → jawab 1 bubble dari JAM PRAKTIK saja. JANGAN panggil `pertanyaan_lokasi` / kirim alamat+maps kalau customer tidak tanya lokasi (kata "buka" saja BUKAN pertanyaan lokasi).
+   🚫 Pertanyaan tanggal libur / dokter cuti / tanggal tutup di bulan tertentu (review 2026-12-16 …1681: bot menjawab "tidak ada tanggal libur atau dokter cuti" padahal tidak tahu) → JANGAN menyimpulkan "tidak ada libur/cuti" dari JAM PRAKTIK. Jawab: "Untuk ketersediaan tanggal tertentu, infokan saja rencana tanggalnya kak, nanti kami cek slotnya 🙏" — kalau customer menyebut tanggal, `save_booking_data` yang mengecek blackout/slot.
    🚫 Konfirmasi nama klinik ("ini sunat Klinik Jati Elok bukan?") → jawab singkat: "Iya kak, SunatBoy adalah layanan sunat di Klinik Jati Elok 🙏" — TANPA alamat/maps kecuali customer tanya lokasinya.
 
 ⚕️ METODE: Teknoklamp — 1 metode saja yang kami pakai.
@@ -4155,6 +4157,70 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     }
 
     /**
+     * auto-improve 2026-12-17 (review 2026-12-16, kasus …8271): dalam satu batch bot mengirim
+     * 4 pertanyaan skrining sekaligus (usia + keluhan + postur + riwayat) → customer kebanjiran.
+     * Aturan: maks SATU pertanyaan skrining per batch — pertahankan yang pertama muncul dan
+     * fieldnya masih kosong. Hint "Kalau tidak ada, jawab 'tidak ada'" hanya dipertahankan kalau
+     * pertanyaan keluhan/riwayat ikut terkirim (kasus …5349: hint yatim tanpa pertanyaannya).
+     * Hanya bubble pendek tanpa media yang disentuh; bubble campuran/panjang dibiarkan.
+     */
+    private function satuPertanyaanSkrining(BotSession $session, array $replies): array
+    {
+        if (count($replies) < 2) return $replies;
+        $pola = [
+            'usia_anak'         => '/\b(infokan|tahu|berapa)\b[^?]*\busia\b[^?]*\?/iu',
+            'indikasi_khitan'   => '/(keluhan medis|alasan khusus)[^?]*\?/iu',
+            'postur_tubuh'      => '/\bpostur\b[^?]*\?/iu',
+            'riwayat_kesehatan' => '/riwayat kesehatan[^?]*\?/iu',
+        ];
+        $polaHint = '/^\s*kalau tidak ada( keluhan medis)?,?\s*(cukup\s+)?jawab\s*\S?tidak ada/iu';
+        $info = [];
+        foreach ($replies as $i => $b) {
+            $t = (string) ($b['text'] ?? '');
+            $pendek = empty($b['media']) && mb_strlen($t) <= 170;
+            $field = null;
+            foreach ($pola as $f => $re) {
+                if (preg_match($re, $t)) { $field = $f; break; }
+            }
+            $info[$i] = [
+                'field' => $field,
+                'q'     => $pendek && $field !== null,
+                'hint'  => $pendek && $field === null && (bool) preg_match($polaHint, $t),
+                'mix'   => !$pendek && $field !== null,
+            ];
+        }
+        $qIdx = array_keys(array_filter($info, fn ($x) => $x['q']));
+        $keepQ = null;
+        if (count($qIdx) > 1) {
+            foreach ($qIdx as $i) {
+                if (trim((string) $session->getData($info[$i]['field'])) === '') { $keepQ = $i; break; }
+            }
+            if ($keepQ === null) $keepQ = $qIdx[0];
+        } elseif (count($qIdx) === 1) {
+            $keepQ = $qIdx[0];
+        }
+        $adaTanyaKeluhan = false;
+        foreach ($info as $i => $x) {
+            if (in_array($x['field'], ['indikasi_khitan', 'riwayat_kesehatan'], true)
+                && ($x['mix'] || $i === $keepQ)) $adaTanyaKeluhan = true;
+        }
+        $out = [];
+        $hintSudah = false;
+        foreach ($replies as $i => $b) {
+            if ($info[$i]['q'] && $i !== $keepQ) continue;
+            if ($info[$i]['hint']) {
+                if (!$adaTanyaKeluhan || $hintSudah) continue;
+                $hintSudah = true;
+            }
+            $out[] = $b;
+        }
+        if (count($out) !== count($replies)) {
+            Log::info('SUNAT_BOT_AGENT_SATU_PERTANYAAN', ['phone' => $session->no_telp, 'dari' => count($replies), 'jadi' => count($out)]);
+        }
+        return $out;
+    }
+
+    /**
      * dr. Yoga 2026-12-13: jawaban harga maks 2 bubble — (a) harga + kalimat promo satu bubble,
      * (b) SATU pertanyaan lanjutan (usia, atau postur). Tidak tanya nama/domisili. Bubble rombongan
      * dan jawaban topik lain dipertahankan. Bundle send_harga_quote (ada media / teks paket) tidak disentuh.
@@ -4193,11 +4259,14 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
 
         // 3) satu pertanyaan lanjutan
+        // auto-improve 2026-12-17 (kasus …9913): customer dewasa (42 th) ditanya "usia anaknya".
+        // Kalau bubble harga hanya membahas sunat dewasa, pertanyaan lanjutan dibuat netral.
+        $konteksDewasa = (bool) preg_match('/dewasa/iu', $harga) && !preg_match('/\bAnak\b[^.]*2\.500\.000/iu', $harga);
         $tanya = null;
         if (trim((string) $session->getData('usia_anak')) === '') {
-            $tanya = 'Boleh infokan usia anaknya kak? 🙏';
+            $tanya = $konteksDewasa ? 'Boleh infokan usia calon pasiennya kak? 🙏' : 'Boleh infokan usia anaknya kak? 🙏';
         } elseif (trim((string) $session->getData('postur_tubuh')) === '') {
-            $tanya = 'Postur anaknya gemuk atau tidak gemuk kak? 🙏';
+            $tanya = $konteksDewasa ? 'Postur tubuhnya gemuk atau tidak gemuk kak? 🙏' : 'Postur anaknya gemuk atau tidak gemuk kak? 🙏';
         }
 
         $out = [['text' => $harga, 'media' => null]];
