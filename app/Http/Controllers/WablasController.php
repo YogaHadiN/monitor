@@ -4024,6 +4024,13 @@ class WablasController extends Controller
             $message .= 'Jadwal *drg. Ika*: tidak ada daftar online, silakan datang langsung ke klinik saat jam mulai praktik.' . PHP_EOL;
         }
 
+        // dr. Yoga 2026-12-16: USG hanya daftar langsung, tidak bisa daftar online.
+        if ((int) $param === 4) {
+            $message .= PHP_EOL;
+            $message .= '⚠️ *PENTING — HARAP DIBACA*' . PHP_EOL;
+            $message .= '🏥 *USG hanya bisa daftar langsung* — *tidak bisa daftar online* (Telegram, web, maupun Mobile JKN). Silakan datang langsung ke klinik dan ambil antrian di tempat sesuai jam pelayanan USG.' . PHP_EOL;
+        }
+
         // Tambahan keterangan dokter umum yang sedang praktik (kode asli)
         if ($param == 1) {
             $staf = $this->lastStaf();
