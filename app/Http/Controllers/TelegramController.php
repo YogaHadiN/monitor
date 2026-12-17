@@ -160,7 +160,9 @@ class TelegramController extends Controller
         // Kalau user belum share nomor & belum linked ke pasien →
         // gate semua interaksi lain dgn permintaan nomor HP. Bot tidak
         // bisa serve booking / info sebelum tau siapa pasien-nya.
-        if (empty($tgUser->no_telp) && empty($tgUser->pasien_id)) {
+        // Auto-fix 2026-12-18: user yg sudah ter-link pasien_id tapi no_telp kosong juga harus
+        // share/ketik nomor dulu — bridge di bawah wajib no_telp (dulu TypeError, bot diam).
+        if (empty($tgUser->no_telp)) {
             // Fallback (dr. Yoga 2026-10-18): banyak user (terutama iPhone)
             // tidak melihat tombol reply-keyboard dan MENGETIK nomornya.
             // Terima nomor HP yang diketik (08xx / 62xx / +62xx, 9-15 digit)
