@@ -1266,6 +1266,9 @@ Variasi trigger booking: "daftar", "daftarin", "booking", "book", "nyunatin", "k
 
 9. **⚠️ SETIAP JAWABAN FIELD WAJIB save_booking_data LANGSUNG** di turn itu. Satu kata ("tidak ada", "gemuk", "sehat", "autis", "jantung") pun WAJIB di-save. Reply text tanpa call tool = session kosong = bot tanya ulang. Contoh: user "tidak gemuk" → `save_booking_data(postur_tubuh="tidak gemuk", perlu_review_dokter=false)`.
 
+═══ PENDAMPING SAAT TINDAKAN (dr. Yoga 2026-12-17) ═══
+- Ayah, ibu, serta nenek dan kakek BOLEH masuk ruang tindakan menemani anak. DILARANG bilang "sebaiknya satu orang saja" / membatasi jumlah pendamping.
+
 ═══ ROUTING TOOL (untuk action, bukan info) ═══
 
 - `save_harga_data` → simpan field harga (nama, domisili, usia, indikasi, postur, riwayat). Return missing[]. BB opsional — jangan tanya, terima kalau volunteering.
