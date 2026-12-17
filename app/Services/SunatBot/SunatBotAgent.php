@@ -688,6 +688,11 @@ class SunatBotAgent
         $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
         $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
         $replies = $this->satuPertanyaanSkrining($session, $replies);
+        // auto-improve 2026-12-18 (review 2026-12-17): marker internal bocor, metode dikirim ulang,
+        // sapaan "Halo kak" di tengah obrolan.
+        $replies = $this->bersihkanMarkerInternal($session, $replies);
+        $replies = $this->buangMetodeUlang($session, $replies, (string) $userMessage);
+        $replies = $this->gantiSapaanTengahObrolan($session, $replies);
         // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
         // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
         $replies = $this->tambahInfoPromoDesember($replies);
@@ -4713,5 +4718,111 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         $replies[$idx]['text'] = 'Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*.';
         return $replies;
+    }
+
+    /**
+     * auto-improve 2026-12-18 (review 2026-12-17, kasus …1621): agent menulis
+     * "(1/2) [Template metode teknoklamp sudah saya kirim ya kak, silakan cek di atas.]" ke customer.
+     * Penomoran bubble "(n/m)" di awal dan catatan internal dalam [kurung siku] (template / sudah
+     * dikirim / cek di atas) dibuang dari teks; bubble yg jadi kosong ikut dibuang.
+     */
+    private function bersihkanMarkerInternal(BotSession $session, array $replies): array
+    {
+        $out = [];
+        $diubah = 0;
+        foreach ($replies as $b) {
+            $t = (string) ($b['text'] ?? '');
+            if ($t === '') { $out[] = $b; continue; }
+            $baru = preg_replace('/^\s*\(\d{1,2}\/\d{1,2}\)\s*/u', '', $t);
+            $baru = preg_replace('/\[[^\]\n]{0,200}(template|sudah (saya |kami )?(kirim|dikirim)|cek di atas|foto lama|foto dikirim)[^\]\n]{0,200}\]/iu', '', $baru);
+            $baru = trim(preg_replace("/\n{3,}/", "\n\n", $baru));
+            if ($baru !== $t) {
+                $diubah++;
+                if ($baru === '' && empty($b['media'])) continue;
+                $b['text'] = $baru;
+            }
+            $out[] = $b;
+        }
+        if ($diubah > 0) {
+            Log::info('SUNAT_BOT_AGENT_MARKER_INTERNAL_DIBUANG', ['phone' => $session->no_telp, 'bubble' => $diubah]);
+        }
+        return $out === [] ? $replies : $out;
+    }
+
+    /**
+     * auto-improve 2026-12-18 (review 2026-12-17, kasus …1621): metode sudah dikirim 22:06, customer
+     * bertanya lanjut 22:21 → agent memanggil template metode lagi (foto + teks yg sama) sebelum
+     * menjawab. Kalau template metode sudah terkirim <24 jam dan batch ini masih punya jawaban lain,
+     * foto + teks template metode dibuang (kecuali customer minta kirim ulang).
+     */
+    private function buangMetodeUlang(BotSession $session, array $replies, string $userMessage): array
+    {
+        if (count($replies) < 2) return $replies;
+        if (preg_match('/kirim(in)? (lagi|ulang)|ulangi|belum masuk|tidak masuk|gak masuk|ga masuk/iu', $userMessage)) return $replies;
+        $idx = null;
+        foreach ($replies as $i => $b) {
+            if (empty($b['media']) && mb_stripos((string) ($b['text'] ?? ''), 'metode teknoklamp kak:') !== false) { $idx = $i; break; }
+        }
+        if ($idx === null) return $replies;
+        if (!$this->metodeSudahDikirim24Jam((string) $session->no_telp)) return $replies;
+        $buang = [$idx];
+        if ($idx > 0 && !empty($replies[$idx - 1]['media']) && trim((string) ($replies[$idx - 1]['text'] ?? '')) === '') {
+            $buang[] = $idx - 1;
+        }
+        $sisa = [];
+        foreach ($replies as $i => $b) {
+            if (!in_array($i, $buang, true)) $sisa[] = $b;
+        }
+        $adaTeks = false;
+        foreach ($sisa as $b) if (trim((string) ($b['text'] ?? '')) !== '') $adaTeks = true;
+        if (!$adaTeks) return $replies;
+        Log::info('SUNAT_BOT_AGENT_DROP_METODE_ULANG', ['phone' => $session->no_telp, 'dibuang' => count($buang)]);
+        return $sisa;
+    }
+
+    /**
+     * auto-improve 2026-12-18 (review 2026-12-17, kasus …0506): obrolan sudah berjalan (lokasi,
+     * promo), customer bilang "Saya tanya anaknya dulu kak udh mau apa blm" → agent membalas
+     * "Halo kak 🙏 ada yang bisa dibantu soal sunat/khitan?" seperti chat baru. Kalau <6 jam terakhir
+     * bot/admin sunat sudah membalas (selain sapaan & template redirect), sapaan itu dibuang; kalau
+     * itu satu-satunya bubble, diganti kalimat penutup netral.
+     */
+    private function gantiSapaanTengahObrolan(BotSession $session, array $replies): array
+    {
+        if ($replies === []) return $replies;
+        $re = '/^(halo|hai|hallo|selamat (pagi|siang|sore|malam)|assalamu)[^?]*ada yang bisa (di|kami |saya |rona )?bantu/u';
+        $idx = [];
+        foreach ($replies as $i => $b) {
+            $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
+            if (empty($b['media']) && $t !== '' && mb_strlen($t) <= 90 && preg_match($re, $t)) $idx[] = $i;
+        }
+        if ($idx === []) return $replies;
+        $phone = (string) ($session->no_telp ?? '');
+        if ($phone === '') return $replies;
+        try {
+            $sudahNgobrol = \App\Models\Message::where('no_telp', $phone)
+                ->where('chat_sunat', 1)->where('sending', 1)
+                ->where('created_at', '>=', Carbon::now()->subHours(6))
+                ->where(function ($q) {
+                    $q->whereNull('flagged_intent')->orWhere('flagged_intent', '!=', 'sunat_allowlist_redirect');
+                })
+                ->whereNotNull('message')->where('message', '!=', '')
+                ->where('message', 'not like', '%ada yang bisa%bantu%')
+                ->where('message', 'not like', '%Rona sedang berkomunikasi%')
+                ->exists();
+        } catch (\Throwable $e) {
+            return $replies;
+        }
+        if (!$sudahNgobrol) return $replies;
+        if (count($idx) === count($replies)) {
+            $replies[$idx[0]]['text'] = 'Baik kak 🙏 Kalau ada yang ingin ditanyakan lagi, silakan kabari ya.';
+            foreach (array_slice($idx, 1) as $i) unset($replies[$i]);
+            $replies = array_values($replies);
+            Log::info('SUNAT_BOT_AGENT_SAPAAN_TENGAH_DIGANTI', ['phone' => $phone]);
+            return $replies;
+        }
+        foreach ($idx as $i) unset($replies[$i]);
+        Log::info('SUNAT_BOT_AGENT_SAPAAN_TENGAH_DIBUANG', ['phone' => $phone, 'dibuang' => count($idx)]);
+        return array_values($replies);
     }
 }
