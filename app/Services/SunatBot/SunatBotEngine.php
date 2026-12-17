@@ -1218,8 +1218,28 @@ class SunatBotEngine
         return array_merge($this->renderIntent($slug, $session), [$this->bookingFallbackBubble()]);
     }
 
-    /** Booking untuk hari ini (WIB)? Bot hanya terima minimal H-1. */
+    /**
+     * dr. Yoga 2026-12-17: TIDAK ADA aturan H-1 / H-berapa pun. Klien boleh booking kapan pun
+     * (termasuk hari ini) asalkan slot masih kosong & jamnya belum lewat. Jadi booking hari ini
+     * TIDAK lagi di-handoff ke admin → selalu false. (Fungsi lama di bawah dibiarkan utk referensi.)
+     */
     public static function isSameDayBooking(?string $tanggal): bool
+    {
+        return false;
+    }
+
+    /** Jam slot (HH:MM) di tanggal ini sudah lewat (WIB)? */
+    public static function jamSudahLewat(string $tanggalStr, string $jam): bool
+    {
+        try {
+            $t = Carbon::parse($tanggalStr . ' ' . substr($jam, 0, 5), 'Asia/Jakarta');
+            return $t->lte(Carbon::now('Asia/Jakarta'));
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    public static function isSameDayBookingLama(?string $tanggal): bool
     {
         if (!$tanggal) return false;
         try {
@@ -1245,7 +1265,7 @@ class SunatBotEngine
         if (self::isSameDayBooking($tanggal->format('Y-m-d'))) {
             $session->setData('_handoff_reason', 'Customer minta sunat HARI INI (' . $tanggal->format('Y-m-d') . ') — daftar online minimal H-1, mohon admin cek ketersediaan tim.');
             $session->save();
-            return $this->escalate($session, [['text' => "Untuk jadwal sunat di *hari yang sama*, saya cek dulu ke tim ya kak 🙏 Admin kami akan segera membalas untuk memastikan ketersediaan dokter & jamnya.\n\n(Pendaftaran online biasanya paling lambat H-1 / sehari sebelumnya.)", 'media' => null]]);
+            return $this->escalate($session, [['text' => "Untuk jadwal sunat di *hari yang sama*, saya cek dulu ke tim ya kak 🙏 Admin kami akan segera membalas untuk memastikan ketersediaan dokter & jamnya.", 'media' => null]]);
         }
 
         // Cek blackout full-day. Blackout partial (blocked_slots) dicek
@@ -1825,6 +1845,7 @@ class SunatBotEngine
         foreach (self::BOOKING_JAM_SLOTS as $jam) {
             if (isset($taken[$jam])) continue;
             if (in_array($jam, $blackoutSlots, true)) continue;
+            if (self::jamSudahLewat($tanggalStr, $jam)) continue; // hari ini: jam yg sudah lewat
             $available[] = $jam;
         }
         return $available;
@@ -1908,7 +1929,7 @@ class SunatBotEngine
                 $session->setData('_handoff_reason', 'Customer minta sunat HARI INI (' . $tanggalStr . ' ' . ($jam ?: '') . ') — daftar online minimal H-1, mohon admin cek ketersediaan tim.');
                 $session->setData('booking_tanggal', null);
                 $session->save();
-                return $this->escalate($session, [['text' => "Untuk jadwal sunat di *hari yang sama*, saya cek dulu ke tim ya kak 🙏 Admin kami akan segera membalas untuk memastikan ketersediaan dokter & jamnya.\n\n(Pendaftaran online biasanya paling lambat H-1 / sehari sebelumnya.)", 'media' => null]]);
+                return $this->escalate($session, [['text' => "Untuk jadwal sunat di *hari yang sama*, saya cek dulu ke tim ya kak 🙏 Admin kami akan segera membalas untuk memastikan ketersediaan dokter & jamnya.", 'media' => null]]);
             }
         } catch (\Throwable $e) {}
 
@@ -1925,6 +1946,14 @@ class SunatBotEngine
         // Partial blackout blocks the jam
         if ($blackout !== null && is_array($blackout->blocked_slots)
             && in_array($jam, $blackout->blocked_slots, true)) {
+            $session->setData('booking_jam', null);
+            $session->expecting_field = 'booking_jam';
+            $session->save();
+            return $this->reAskWithFallback('booking_jam_tidak_tersedia', $session);
+        }
+
+        // Jam hari ini yang sudah lewat
+        if ($jam !== '' && self::jamSudahLewat($tanggalStr, $jam)) {
             $session->setData('booking_jam', null);
             $session->expecting_field = 'booking_jam';
             $session->save();
