@@ -3224,23 +3224,20 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
 
         // 5b. Diskon rombongan — kalau jumlah_anak ≥ 2 DAN bukan dewasa
         //     (paket dewasa tidak ada diskon rombongan). Angka:
-        //       2 anak: diskon Rp 500rb → total Rp 4.500.000 (Des 2026 + promo 500rb → Rp 4.000.000)
+        //       2 anak: diskon Rp 500rb → total Rp 4.500.000 (Des 2026: promo 500rb/anak, tidak digabung → Rp 4.000.000)
         //       3 anak: diskon Rp 1jt   → total Rp 6.500.000
         //       ≥4 anak: hubungi admin utk custom quote.
         $jml = (int) $session->getData('jumlah_anak');
         if ($jml >= 2 && !$useDewasaPrice) {
             $diskonBubble = null;
-            // dr. Yoga 2026-12-17: selama promo Des 2026, total rombongan sudah dipotong promo Rp500rb juga
-            // (2 anak: 5jt − 500rb rombongan − 500rb promo = 4jt). Kasus …4662.
+            // dr. Yoga 2026-12-17: promo TIDAK bisa digabung dgn diskon rombongan. Selama promo Des 2026,
+            // tiap anak dapat potongan Rp500rb (2,5jt → 2jt/anak); diskon rombongan tidak berlaku. Kasus …4662.
             $promoAktif = \Carbon\Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31' && $quoteSlug !== 'quote_harga_paket_promo';
             if ($promoAktif && in_array($jml, [2, 3], true)) {
-                $normal = 2500000 * $jml; $dRomb = $jml === 2 ? 500000 : 1000000; $total = $normal - $dRomb - 500000;
                 $f = fn ($n) => 'Rp ' . number_format($n, 0, ',', '.');
-                $diskonBubble = "🎉 *Diskon Rombongan* untuk {$jml} anak:\n"
-                              . "• Harga normal {$jml} anak: " . $f($normal) . "\n"
-                              . "• Diskon rombongan: −" . $f($dRomb) . "\n"
-                              . "• Promo Desember: −Rp 500.000\n"
-                              . "• *Total: " . $f($total) . "* untuk {$jml} anak kak 🙏";
+                $diskonBubble = "🎉 Untuk {$jml} anak kak: dengan promo Desember potongan Rp 500.000 per anak, jadi Rp 2.000.000 per anak.\n"
+                              . "• *Total: " . $f(2000000 * $jml) . "* untuk {$jml} anak 🙏\n"
+                              . "(Promo tidak dapat digabung dengan diskon rombongan.)";
             } elseif ($jml === 2) {
                 $diskonBubble = "🎉 *Diskon Rombongan* untuk 2 anak:\n"
                               . "• Diskon Rp 500.000\n"
