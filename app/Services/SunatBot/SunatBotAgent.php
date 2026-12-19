@@ -320,6 +320,19 @@ class SunatBotAgent
                     continue;
                 }
 
+                // auto-improve 2026-12-20 (review 2026-12-19, kasus …2943): customer klik iklan lagi
+                // 3 jam kemudian → intro Rona + tanya nama/domisili dikirim ulang padahal sudah dijawab
+                // (session di-reset setelah handoff, _slugs_shown kosong). Intro hanya untuk first-contact.
+                if ($toolName === 'get_intent_response'
+                    && trim((string) ($args['slug'] ?? '')) === 'trigger_sunat'
+                    && \App\Models\Message::where('no_telp', (string) $session->no_telp)->where('chat_sunat', 1)
+                        ->where('sending', 1)->where('created_at', '>=', Carbon::now()->subDays(7))->exists()) {
+                    Log::info('SUNAT_BOT_AGENT_BLOCK_REGREET', ['phone' => $session->no_telp]);
+                    $toolResult = ['ok' => false, 'error' => 'Customer ini BUKAN first-contact (sudah pernah dibalas ≤7 hari). JANGAN kirim intro Rona & JANGAN tanya nama/domisili lagi. Ikuti CONTEXT-AWARE GREETING: jawab pertanyaan customer yg belum terjawab, atau 1 bubble singkat "Halo lagi kak 🙏 ada yang bisa dibantu?".'];
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
+                    continue;
+                }
+
                 // Dedupe CROSS-TURN: kalau slug sudah pernah dirender
                 // di session (persist di collected_data._slugs_shown),
                 // block. LLM sering re-call pertanyaan_metode dst di
@@ -846,7 +859,7 @@ Sinonim positif yang BOLEH dipakai: "bius nyaman", "proses pembiusan", "tindakan
 
    ⚠️ **LASER = electrosurgical unit** (bahasa awam). Customer tanya "pakai laser?" → JAWAB AFIRMATIF "Iya kak, kami pakai laser (medis: electrosurgical unit)". 🚫 DILARANG jawab "bukan laser". Teknoklamp = brand alat cetak, electrosurgical = sumber energi, dua-duanya ada di paket.
 
-   🚫 **ANTI-FIXATION**: Kalau kata "laser"/"elektro"/"bakar" TIDAK di user message turn ini, DILARANG mention laser. Topic yg sudah dibahas di history = SELESAI, jangan re-affirm. Focus jawab yg customer tanya SEKARANG.
+   🚫 **ANTI-FIXATION**: Kalau kata "laser"/"elektro"/"bakar" TIDAK di user message turn ini, DILARANG mention laser. Sama utk metode: kalau customer tidak menyebut metode/teknoklamp/alat/laser di pesan ini, DILARANG bahas teknoklamp lagi (BUG 2026-12-19: customer jawab "7 thn" → bot "Betul kak, teknoklamp itu alat cetak modern…"). Setelah template metode terkirim, JANGAN tambah bubble "Metode yang kami pakai hanya satu…" — dobel. Topic yg sudah dibahas di history = SELESAI, jangan re-affirm. Focus jawab yg customer tanya SEKARANG.
 
    🚫 **ANTI-TERIMA-KASIH OPENER**: DILARANG buka reply dgn "Terima kasih kak..." setelah customer jawab field. Langsung ke pertanyaan berikutnya. Bot cukup polite via "kak" tiap kalimat.
 
@@ -1804,6 +1817,25 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                     }
                 }
                 $tglParsed = $tglArg !== '' ? app(\App\Services\SunatBot\SunatBotEngine::class)->parseBookingDate($tglArg) : null;
+                // auto-improve 2026-12-20 (review 2026-12-19, kasus …9030): customer kirim
+                // "Nama … Tgl.6.10.2017" (tanggal LAHIR) → disimpan sbg tanggal sunat (2026-12-06 lalu
+                // 2017-10-06), tanggal 20-12 yg sudah dipilih terhapus & customer harus koreksi 2x.
+                // Tanggal sunat tidak mungkin di masa lalu → buang arg, tanggal tersimpan tetap.
+                if ($tglParsed !== null && $tglParsed->format('Y-m-d') < Carbon::today('Asia/Jakarta')->format('Y-m-d')) {
+                    Log::info('SUNAT_BOT_TANGGAL_LAMPAU_DIBUANG', ['phone' => $session->no_telp, 'tanggal' => $tglArg]);
+                    unset($args['tanggal']);
+                    $tglParsed = null;
+                    $tglLama = (string) ($session->getData('booking_tanggal') ?? '');
+                    $notaLampau = 'Tanggal ' . $tglArg . ' sudah LEWAT — kemungkinan itu tanggal LAHIR anak (pakai utk usia_anak), BUKAN tanggal sunat. Tanggal sunat TIDAK diubah'
+                        . ($tglLama !== '' ? ' (tetap ' . $tglLama . ')' : '; kalau belum ada, tanyakan "Untuk tanggal berapa rencana sunatnya kak?"')
+                        . '. JANGAN bilang tanggal itu tidak tersedia & JANGAN kirim link kalender.';
+                    if (count(array_filter($args, fn ($v) => trim((string) $v) !== '')) === 0) {
+                        return [['ok' => false, 'note' => $notaLampau], []];
+                    }
+                    [$summary, $sideEffect] = $this->toolSaveBookingData($args, $session);
+                    if (is_array($summary)) $summary['note_tanggal'] = $notaLampau;
+                    return [$summary, $sideEffect];
+                }
                 // 2026-11-27: kasus …4305 — customer tanya poli gigi, bot redirect,
                 // lalu "apa ada jadwal hari ini?" dianggap sunat hari ini → handoff
                 // admin yg tidak perlu. Kalau ≤30 menit lalu bot redirect ke klinik
@@ -2578,6 +2610,22 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                     'attempt_val'  => $val,
                 ]);
                 unset($args[$sf]);
+            }
+        }
+        // auto-improve 2026-12-20 (review 2026-12-19, kasus …2943): postur "gemuk" ditebak dari BB saja
+        // ditolak (tanpa bukti) tapi perlu_review_dokter=true hasil tebakan itu tetap dipakai → handoff
+        // admin, bot diam. Kalau tidak ada satu pun safety-field berbukti (args maupun session) dan
+        // tinggi badan tidak diberikan, klasifikasi itu dibuang → bot tanya postur dkk langsung.
+        if ($rejectedNoEvidence !== [] && !empty($args['perlu_review_dokter']) && empty($args['tinggi_badan_anak'])) {
+            $adaBukti = false;
+            foreach ($safetyFields as $sf) {
+                if (trim((string) ($args[$sf] ?? '')) !== '') { $adaBukti = true; break; }
+                $lama = mb_strtolower(trim((string) ($session->getData($sf) ?? '')));
+                if ($lama !== '' && $lama !== self::RIWAYAT_BELUM_DIJAWAB) { $adaBukti = true; break; }
+            }
+            if (!$adaBukti) {
+                Log::info('SUNAT_BOT_AGENT_REVIEW_DOKTER_TANPA_BUKTI_DIBUANG', ['phone' => (string) $session->no_telp, 'ditolak' => $rejectedNoEvidence]);
+                unset($args['perlu_review_dokter']);
             }
         }
 
