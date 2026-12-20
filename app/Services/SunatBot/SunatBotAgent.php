@@ -1056,6 +1056,8 @@ Ada 2 flow terpisah dengan field + tool sendiri-sendiri:
 🚫 **DILARANG mixing:**
 - Kalau customer bilang "mau daftar/booking/nyunatin/jadwalin" → BOOKING flow. **JANGAN** panggil save_harga_data. **JANGAN** tanya nama_orang_tua/domisili — bukan bagian booking.
 - Kalau customer bilang "berapa harganya / PL / biaya / mahar / mahar berapa / brp" → HARGA flow. **JANGAN** panggil save_booking_data. **JANGAN** tanya tanggal/jam. Kata "mahar" (istilah lokal untuk biaya sunat) = SAMA persis dgn "harga/biaya".
+- "minta list" / "list" / "list harga" / "pricelist" / "katalog" / "brosur" (tanpa kata jadwal/slot/tanggal) = minta DAFTAR HARGA → HARGA flow, BUKAN tanya tanggal (kasus …8836, 2026-12-20: "blh mnta list" dijawab "Untuk tanggal berapa rencana sunatnya?").
+- Customer bertanya "usia X bisa?" / "umur X tahun boleh?" / "anak saya X th" = itu SEKALIGUS jawaban usia_anak → WAJIB save_harga_data(usia_anak=X) di turn yg sama sambil menjawab pertanyaannya; nanti DILARANG tanya "Boleh infokan usia anaknya?" lagi (kasus …9199, 2026-12-20: "Usia 2 tahun bisa?" tidak disimpan → usia ditanya ulang).
 - Kalau customer beralih flow di tengah (mis. sudah kasih quote harga, lalu bilang "ok mau daftar"), boleh transisi ke booking — tapi mulai save_booking_data secara fresh, jangan re-tanya field yang sama.
 
 Executor engine akan REJECT tool call yang salah flow (mis. save_harga_data saat booking aktif). Kalau kamu dapat error "Booking flow aktif" → berarti kamu salah pick tool, ganti ke save_booking_data.
@@ -2602,7 +2604,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             if (!isset($args[$sf])) continue;
             $val = trim((string) $args[$sf]);
             if ($val === '') continue;
-            if (!$this->customerMentionedSafetyField($sf, (string) $session->no_telp)) {
+            if (!$this->customerMentionedSafetyField($sf, (string) $session->no_telp, $val)) {
                 $rejectedNoEvidence[] = $sf;
                 Log::info('SUNAT_BOT_AGENT_HARGA_REJECT_NO_EVIDENCE', [
                     'phone'        => (string) $session->no_telp,
@@ -2824,7 +2826,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      * indikasi_khitan/postur/riwayat="tidak ada"/"normal" tanpa
      * customer pernah menyebutkan → langsung send_harga_quote.
      */
-    private function customerMentionedSafetyField(string $field, string $noTelp): bool
+    private function customerMentionedSafetyField(string $field, string $noTelp, string $nilai = ''): bool
     {
         // Keyword whitelist per field (direct customer mention).
         $keywords = [
@@ -2955,6 +2957,26 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         if ($botAskedThisField && $customerSaidNegation) {
             return true;
+        }
+
+        // Pass 3 (review chat 2026-12-20 …8836): bot tanya keluhan, customer jawab "isk" → nilai
+        // "isk" ditolak NO_EVIDENCE (bukan keyword/negasi) → indikasi hilang dari data handoff.
+        // Nilai yg dikutip dari balasan customer SETELAH bot menanyakan field ini = bukti sah.
+        $nilaiNorm = trim(preg_replace('/\s+/u', ' ', mb_strtolower($nilai)));
+        if (mb_strlen($nilaiNorm) >= 3) {
+            $sudahTanya = false;
+            foreach ($msgs as $m) {
+                $text = trim(preg_replace('/\s+/u', ' ', mb_strtolower((string) $m->message)));
+                if ($text === '') continue;
+                if ((int) $m->sending === 1) {
+                    foreach ($botAskPatterns[$field] as $ap) {
+                        if (str_contains($text, mb_strtolower($ap))) { $sudahTanya = true; break; }
+                    }
+                } elseif ($sudahTanya && (str_contains($text, $nilaiNorm)
+                        || (mb_strlen($text) >= 3 && str_contains($nilaiNorm, $text)))) {
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -4641,7 +4663,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $t = mb_strtolower((string) ($b['text'] ?? ''));
             $punyaAlamat = str_contains($t, 'bumi jati elok');
             $punyaMaps = str_contains($t, 'maps.app.goo.gl') || str_contains($t, 'goo.gl/maps');
-            if (empty($b['media']) && ($punyaAlamat || $punyaMaps)
+            // Review chat 2026-12-20 (…9800): bubble alamat-dobel yg JUGA memuat harga ikut dibuang →
+            // customer cuma dapat "Harga di atas belum termasuk promo" tanpa angka harganya.
+            $punyaHarga = (bool) preg_match('/rp\s?\d/u', $t);
+            if (empty($b['media']) && !$punyaHarga && ($punyaAlamat || $punyaMaps)
                 && (!$punyaAlamat || $adaAlamat) && (!$punyaMaps || $adaMaps)) {
                 $dibuang++;
                 continue;
@@ -4840,7 +4865,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     private function gantiSapaanTengahObrolan(BotSession $session, array $replies): array
     {
         if ($replies === []) return $replies;
-        $re = '/^(halo|hai|hallo|selamat (pagi|siang|sore|malam)|assalamu)[^?]*ada yang bisa (di|kami |saya |rona )?bantu/u';
+        $re = '/^(halo|hai|hallo|selamat (pagi|siang|sore|malam)|assalamu)[^?]*ada (yang|yg) bisa (di|kami |saya |rona )?bantu/u';
         $idx = [];
         foreach ($replies as $i => $b) {
             $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
@@ -4858,6 +4883,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                 })
                 ->whereNotNull('message')->where('message', '!=', '')
                 ->where('message', 'not like', '%ada yang bisa%bantu%')
+                ->where('message', 'not like', '%ada yg bisa%bantu%')
                 ->where('message', 'not like', '%Rona sedang berkomunikasi%')
                 ->exists();
         } catch (\Throwable $e) {
@@ -4865,7 +4891,17 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         if (!$sudahNgobrol) return $replies;
         if (count($idx) === count($replies)) {
-            $replies[$idx[0]]['text'] = 'Baik kak 🙏 Kalau ada yang ingin ditanyakan lagi, silakan kabari ya.';
+            $penutup = 'Baik kak 🙏 Kalau ada yang ingin ditanyakan lagi, silakan kabari ya.';
+            // Review chat 2026-12-20 (…7951): penutup yg sama persis terkirim 2x berturut-turut.
+            try {
+                $terakhir = \App\Models\Message::where('no_telp', $phone)->where('chat_sunat', 1)
+                    ->where('sending', 1)->orderByDesc('id')->value('message');
+                if (trim((string) $terakhir) === $penutup) {
+                    $penutup = 'Siap kak, tidak apa-apa 🙏 Silakan ditanyakan kapan saja ya.';
+                }
+            } catch (\Throwable $e) {
+            }
+            $replies[$idx[0]]['text'] = $penutup;
             foreach (array_slice($idx, 1) as $i) unset($replies[$i]);
             $replies = array_values($replies);
             Log::info('SUNAT_BOT_AGENT_SAPAAN_TENGAH_DIGANTI', ['phone' => $phone]);
