@@ -74,6 +74,9 @@ class SunatBotAgent
     /** dr. Yoga 2026-12-15: diset toolGetIntentResponse kalau video bius sudah pernah dikirim ke customer ini → jawaban cukup 1 kalimat. */
     private bool $biusSudahDikirim = false;
 
+    /** auto-improve 2026-12-22: save_booking_data diblok di turn ini → bot tidak boleh klaim tanggal 'sudah dicatat'. */
+    private bool $bookingDiblokTurnIni = false;
+
     public function setContext(?string $noTelp): void
     {
         $this->contextPhone = $noTelp !== '' ? $noTelp : null;
@@ -94,6 +97,7 @@ class SunatBotAgent
         $this->setContext($session->no_telp ?? null);
         $this->currentUserMessage = $userMessage;
         $this->biusSudahDikirim = false;
+        $this->bookingDiblokTurnIni = false;
 
         // dr. Yoga 2026-12-15 ('klik ulang pendek'): customer klik iklan lagi (pesan start iklan)
         // padahal harga sudah dikirim <24 jam → balas singkat saja, jangan kirim ulang promo bius/testimoni.
@@ -571,6 +575,7 @@ class SunatBotAgent
                 }
                 if ($toolName === 'save_booking_data' && $hargaAktif && !$session->getData('booking_started') && !$isSameDayReq) {
                     Log::info('SUNAT_BOT_AGENT_BLOCK_BOOKING_DURING_HARGA', ['phone' => $session->no_telp]);
+                    $this->bookingDiblokTurnIni = true;
                     $toolResult = [
                         'ok'    => false,
                         'error' => 'Harga collection sedang aktif. Selesaikan harga dulu (panggil send_harga_quote setelah 6 field lengkap), atau kalau customer beralih ke booking, tanya konfirmasi eksplisit dulu.',
@@ -690,6 +695,16 @@ class SunatBotAgent
         $replies = $this->tambahInfoPromoDesember($replies);
         $replies = $this->rapikanBalasanBius($replies, $mediaSlugRendered);
         $replies = $this->ringkasBalasanHarga($session, $replies);
+        // auto-improve 2026-12-22 (review 2026-12-21, kasus …4142): save_booking_data diblok (flow harga),
+        // tapi LLM tetap menulis "Untuk tanggal Rabu ini sudah saya catat kak" → klaim palsu. Buang bubble itu.
+        if ($this->bookingDiblokTurnIni) {
+            $sebelum = count($replies);
+            $replies = array_values(array_filter($replies, fn ($b) => !empty($b['media'])
+                || !preg_match('/sudah (saya |kami )?(catat|dicatat|simpan|disimpan)/iu', (string) ($b['text'] ?? ''))));
+            if (count($replies) !== $sebelum) {
+                Log::info('SUNAT_BOT_AGENT_DROP_KLAIM_TANGGAL_DICATAT', ['phone' => $session->no_telp, 'dibuang' => $sebelum - count($replies)]);
+            }
+        }
         $this->dobelPerluJawabUlang = false;
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
         if ($this->dobelPerluJawabUlang && $signal === null && !$escalate && !$toolEmittedReplies) {
@@ -3273,6 +3288,15 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $isDewasa  = ($usiaSat === 'tahun' && $usiaVal >= 17);
         $isGemuk   = ($posturVal === 'gemuk');
         $useDewasaPrice = $isDewasa || $isGemuk;
+        // auto-improve 2026-12-22 (review 2026-12-21, kasus …7882): "Anak saya usia 10 & 12 thn" tapi LLM
+        // tidak mengisi jumlah_anak → quote hanya harga 1 anak. Fallback: deteksi daftar usia di chat customer.
+        if ((int) $session->getData('jumlah_anak') < 2) {
+            $jmlChat = $this->deteksiJumlahAnakDariChat((string) $session->no_telp);
+            if ($jmlChat >= 2) {
+                $session->setData('jumlah_anak', $jmlChat);
+                Log::info('SUNAT_BOT_AGENT_JUMLAH_ANAK_DARI_CHAT', ['phone' => $session->no_telp, 'jumlah' => $jmlChat]);
+            }
+        }
         $quoteSlug = $useDewasaPrice ? 'quote_harga_paket_dewasa' : 'quote_harga_paket';
         if (!$useDewasaPrice) {
             $promoIntent = BotIntent::where('intent', 'quote_harga_paket_promo')
@@ -4344,6 +4368,9 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             if ($i === $idxHarga) continue;
             $t = (string) ($b['text'] ?? '');
             if (preg_match('/siapa|nama kakak|nama anak|domisili|kalkulasi|hitungkan|boleh infokan|usia (anak|nya)|postur|promo potongan|dari mana/iu', $t)) continue;
+            // auto-improve 2026-12-22 (kasus …4142): "Sebelum lanjut booking, kakak mau tahu dulu harga paket
+            // sunatnya?" dikirim tepat setelah bubble harga → tawaran harga basi, buang.
+            if (empty($b['media']) && preg_match('/(mau|ingin|perlu) (tahu|tau|info)( dulu)? (soal |tentang )?harga/iu', $t)) continue;
             $lain[] = $b;
         }
 
@@ -4889,6 +4916,26 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         } catch (\Throwable $e) {
             return $replies;
         }
+        // auto-improve 2026-12-22 (review 2026-12-21, kasus …7976): customer menjawab domisili
+        // ("Kunciran tangerang") tepat setelah bot bertanya "ada yang bisa Rona bantu…?" → bot membalas
+        // "Halo lagi kak 🙏 ada yang bisa dibantu?" (pertanyaan sama diulang). Kalau balasan bot terakhir
+        // (≤15 menit) sudah menanyakan itu, sapaan diganti ucapan terima kasih singkat.
+        $baruTanyaBantu = false;
+        try {
+            $terakhirBot = \App\Models\Message::where('no_telp', $phone)->where('chat_sunat', 1)
+                ->where('sending', 1)->where('created_at', '>=', Carbon::now()->subMinutes(15))
+                ->whereNotNull('message')->where('message', '!=', '')
+                ->orderByDesc('id')->value('message');
+            $baruTanyaBantu = $terakhirBot !== null
+                && (bool) preg_match('/ada (yang|yg) bisa[^?]*bantu/iu', (string) $terakhirBot);
+        } catch (\Throwable $e) {
+        }
+        if ($baruTanyaBantu && count($idx) === count($replies)) {
+            $replies[$idx[0]]['text'] = 'Baik kak, terima kasih infonya 🙏';
+            foreach (array_slice($idx, 1) as $i) unset($replies[$i]);
+            Log::info('SUNAT_BOT_AGENT_SAPAAN_ULANG_TANYA_BANTU', ['phone' => $phone]);
+            return array_values($replies);
+        }
         if (!$sudahNgobrol) return $replies;
         if (count($idx) === count($replies)) {
             $penutup = 'Baik kak 🙏 Kalau ada yang ingin ditanyakan lagi, silakan kabari ya.';
@@ -4910,5 +4957,39 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         foreach ($idx as $i) unset($replies[$i]);
         Log::info('SUNAT_BOT_AGENT_SAPAAN_TENGAH_DIBUANG', ['phone' => $phone, 'dibuang' => count($idx)]);
         return array_values($replies);
+    }
+
+    /**
+     * auto-improve 2026-12-22: hitung jumlah anak dari pesan customer 24 jam terakhir —
+     * daftar usia ("10 & 12 thn", "3 dan 5 tahun", "5,8,10 thn"), "2 anak", "berdua", "kembar".
+     * 0 kalau tidak terdeteksi. $teksUji hanya untuk tes tinker.
+     */
+    private function deteksiJumlahAnakDariChat(string $phone, ?array $teksUji = null): int
+    {
+        if ($teksUji === null) {
+            if ($phone === '') return 0;
+            try {
+                $teksUji = \App\Models\Message::where('no_telp', $phone)->where('chat_sunat', 1)
+                    ->where('sending', 0)->where('created_at', '>=', Carbon::now()->subDay())
+                    ->orderByDesc('id')->limit(30)->pluck('message')->all();
+            } catch (\Throwable $e) {
+                return 0;
+            }
+        }
+        $maks = 0;
+        foreach ($teksUji as $t) {
+            $m = mb_strtolower((string) $t);
+            if ($m === '') continue;
+            if (!preg_match('/\b(jam|pukul|tanggal|tgl)\s*\d/u', $m)
+                && preg_match('/\b(\d{1,2})\s*(?:th|thn|tahun)?\s*(?:&|dan|,|\+|sama)\s*(\d{1,2})(?:\s*(?:&|dan|,|\+|sama)\s*(\d{1,2}))?\s*(?:th|thn|tahun)\b/u', $m, $g)) {
+                $angka = array_filter(array_slice($g, 1), fn ($x) => $x !== '' && (int) $x <= 17);
+                $maks = max($maks, count($angka));
+            }
+            if (preg_match('/\b([2-5])\s*(?:orang\s*)?anak\b/u', $m, $g) && !preg_match('/anak\s*(ke|nomor|no)\s*-?\s*[2-5]/u', $m)) {
+                $maks = max($maks, (int) $g[1]);
+            }
+            if (preg_match('/\b(berdua|kembar|kakak adik|kakak beradik)\b/u', $m)) $maks = max($maks, 2);
+        }
+        return $maks >= 2 ? $maks : 0;
     }
 }
