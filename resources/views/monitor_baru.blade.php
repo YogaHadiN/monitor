@@ -703,6 +703,40 @@
        -o-animation: flickerAnimation .5s infinite;
         animation: flickerAnimation .5s infinite;
     }
+
+    /* dr. Yoga 2026-12-21: TV 32" (resolusi/viewport lebih kecil) — panel ruangan meluber ke
+       footer & teks footer keluar kotak. Kolom tidak boleh melebihi tinggi baris; mode ringkas
+       untuk layar pendek/sempit. */
+    html { margin: 0 !important; padding: 0 !important; overflow: hidden; }
+    body { width: 100% !important; margin: 0 !important; }
+    .container > .row.row-no-padding > [class*="col-"] { min-height: 0; overflow: hidden; }
+    .col-md-4:first-child .row:last-child, .col-md-4:first-child .row:last-child > div { min-height: 0; }
+    .panel_antrian_terakhir { min-height: 0; }
+    .table-farmasi td:first-child { white-space: nowrap; }
+    .container_wa .item > [class*="col-"] { background-color: #fff !important; }
+    @media (max-height: 820px), (max-width: 1400px) {
+        body { padding: 6px 12px 14px 12px; }
+        .container > .row.header { min-height: 50px; }
+        .container > .row.header .logo { max-height: 44px; }
+        .header .waktu { font-size: 15px !important; }
+        .header .waktu #jam { font-size: 20px !important; }
+        #dipanggil.container_antrian_pemeriksaan { min-height: 0; padding: 6px !important; }
+        #dipanggil .title_antrian_farmasi { margin: 0 0 4px 0 !important; }
+        .title_antrian_farmasi { font-size: 15px !important; padding: 3px 10px !important; margin: 0 8px !important; }
+        .biggest { font-size: clamp(40px, 6.5vw, 90px) !important; }
+        #dipanggil #nomor_panggilan { margin: 2px 0; }
+        #dipanggil .text-red { font-size: 14px !important; }
+        .container_antrian { margin: 0 0 8px 0 !important; }
+        .below_antrian_pemeriksaan td, .below_antrian_pemeriksaan th { font-size: 13px !important; padding: 2px 6px !important; }
+        .table-farmasi td, .table-farmasi th, .table-farmasi td.text-left { font-size: 12px !important; padding: 2px 4px !important; }
+        .container_antrian_farmasi > br { display: none; }
+        .container_wa { min-height: 0; max-height: 16vh; padding: 6px 14px !important; margin-top: 2px !important; }
+        .keterangan_wa { font-size: 15px !important; padding: 0 !important; line-height: 1.25; }
+        .keterangan_waktu_tunggu { font-size: 13px !important; }
+        .waktu_tunggu { font-size: 16px !important; }
+        .wa_no > span { font-size: 15px !important; }
+        .container_wa img[src^="data:image"], .container_wa .wa_no img { height: 56px !important; }
+    }
 </style>
 
 
