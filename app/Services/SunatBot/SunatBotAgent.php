@@ -720,6 +720,7 @@ class SunatBotAgent
         // sapaan "Halo kak" di tengah obrolan.
         $replies = $this->bersihkanMarkerInternal($session, $replies);
         $replies = $this->buangMetodeUlang($session, $replies, (string) $userMessage);
+        $replies = $this->buangParafraseDurasiSembuh($session, $replies);
         $replies = $this->gantiSapaanTengahObrolan($session, $replies);
         // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
         // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
@@ -4901,6 +4902,15 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if ($idx === []) return $replies;
         $phone = (string) ($session->no_telp ?? '');
         if ($phone === '') return $replies;
+        // auto-improve 2026-12-23 (review 2026-12-22, kasus …6501/…4755/…2393): customer minta info
+        // lengkap ("Tentang semuanya", klik iklan lagi "info selengkapnya tentang ini") → balasan hanya
+        // sapaan, lalu diganti penutup "Kalau ada yang ingin ditanyakan lagi…" / "Siap kak, tidak apa-apa"
+        // (pertanyaan tidak dijawab). Kalau seluruh balasan cuma sapaan & customer minta info lengkap →
+        // kirim ringkasan fakta yang sudah dipakai template (metode, paket, lokasi, harga).
+        if (count($idx) === count($replies) && $this->mintaInfoLengkap((string) $this->currentUserMessage)) {
+            Log::info('SUNAT_BOT_AGENT_SAPAAN_DIGANTI_RINGKASAN', ['phone' => $phone]);
+            return $this->ringkasanInfoLengkap();
+        }
         try {
             $sudahNgobrol = \App\Models\Message::where('no_telp', $phone)
                 ->where('chat_sunat', 1)->where('sending', 1)
@@ -4956,6 +4966,60 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         }
         foreach ($idx as $i) unset($replies[$i]);
         Log::info('SUNAT_BOT_AGENT_SAPAAN_TENGAH_DIBUANG', ['phone' => $phone, 'dibuang' => count($idx)]);
+        return array_values($replies);
+    }
+
+    /** auto-improve 2026-12-23: pesan customer = minta info lengkap/semua (bukan pertanyaan spesifik). */
+    private function mintaInfoLengkap(string $pesan): bool
+    {
+        $m = mb_strtolower(trim($pesan));
+        if ($m === '') return false;
+        return (bool) preg_match('/info(rmasi)?(nya)?\s+(yang\s+|yg\s+)?(se)?lengkap|more info|^\W*(tentang\s+|info\s+)?semua(nya)?(\s+(kak|ka|kk|aja|saja|ya|dong|nya))*\W*$/u', $m);
+    }
+
+    /** auto-improve 2026-12-23: ringkasan info SunatBoy (fakta sama dgn template metode/paket/lokasi/harga). */
+    private function ringkasanInfoLengkap(): array
+    {
+        return [
+            ['text' => "Baik kak, Rona rangkum singkat ya 🙏\n"
+                . "• Metode: teknoklamp — hasil rapi, tanpa dibalut, perdarahan minimal\n"
+                . "• Paket sudah termasuk sertifikat, mobil remote control, celana sunat, obat-obatan, dan pengawasan dokter via WhatsApp sampai sembuh\n"
+                . "• Lokasi: Klinik Jati Elok – SunatBoy, Jl. Raya Legok–Parung Panjang Km. 3, Pagedangan, Tangerang", 'media' => null],
+            ['text' => 'Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*.', 'media' => null],
+            ['text' => 'Boleh infokan usia anaknya kak? 🙏', 'media' => null],
+        ];
+    }
+
+    /**
+     * auto-improve 2026-12-23 (review 2026-12-22, kasus …9227): template durasi sembuh ("Lukanya
+     * biasanya kering antara 5-14 hari…", 3 bubble) lalu LLM menulis ulang isi yang sama di bubble
+     * berikutnya ("Luka biasanya kering antara 5-14 hari…", "Anak bisa kembali sekolah sekitar 3 hari…").
+     * Parafrase itu dibuang; bubble dengan info lain (mis. obat) tetap.
+     */
+    private function buangParafraseDurasiSembuh(BotSession $session, array $replies): array
+    {
+        $template = null;
+        foreach ($replies as $i => $b) {
+            if (empty($b['media']) && mb_stripos((string) ($b['text'] ?? ''), 'kering antara 5-14 hari') !== false) { $template = $i; break; }
+        }
+        if ($template === null) return $replies;
+        $sudahSekolah = false;
+        foreach ($replies as $i => $b) {
+            if ($i > $template && $i <= $template + 2 && mb_stripos((string) ($b['text'] ?? ''), 'sekolah') !== false) $sudahSekolah = true;
+        }
+        $buang = [];
+        foreach ($replies as $i => $b) {
+            if ($i <= $template + 2 || !empty($b['media'])) continue;
+            $t = mb_strtolower((string) ($b['text'] ?? ''));
+            if (mb_strlen($t) > 220) continue;
+            if (preg_match('/kering[^.]{0,30}5\s*-\s*14 hari/u', $t)
+                || ($sudahSekolah && preg_match('/(kembali|mulai|masuk) sekolah[^.]{0,40}3 hari/u', $t) && !preg_match('/obat|kontrol|mandi|celana/u', $t))) {
+                $buang[] = $i;
+            }
+        }
+        if ($buang === []) return $replies;
+        foreach ($buang as $i) unset($replies[$i]);
+        Log::info('SUNAT_BOT_AGENT_DROP_PARAFRASE_SEMBUH', ['phone' => $session->no_telp, 'dibuang' => count($buang)]);
         return array_values($replies);
     }
 
