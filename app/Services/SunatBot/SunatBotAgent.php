@@ -68,6 +68,8 @@ class SunatBotAgent
 
     /** Diset buangBubbleDobel(): semua bubble = ulangan, customer sudah kirim pesan baru, bukan soal harga. */
     private bool $dobelPerluJawabUlang = false;
+    /** auto-improve 2026-12-24: pengganti netral bila bubble harga dobel (data usia/postur lengkap) gagal dijawab ulang. */
+    private ?array $dobelHargaFallback = null;
 
     private ?string $contextPhone = null;
 
@@ -706,12 +708,17 @@ class SunatBotAgent
             }
         }
         $this->dobelPerluJawabUlang = false;
+        $this->dobelHargaFallback = null;
         [$replies, $diamDobel] = $this->buangBubbleDobel($session, $replies);
+        $fallbackHarga = $this->dobelHargaFallback;
+        $ulang = null;
         if ($this->dobelPerluJawabUlang && $signal === null && !$escalate && !$toolEmittedReplies) {
             $ulang = $this->jawabUlangKarenaDobel($apiKey, $messages, $tools, $replies, $session);
             if ($ulang !== null) $replies = $ulang;
         }
+        if ($ulang === null && $fallbackHarga !== null) $replies = $fallbackHarga;
         $this->dobelPerluJawabUlang = false;
+        $this->dobelHargaFallback = null;
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
         $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
         $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
@@ -824,7 +831,7 @@ class SunatBotAgent
 Kamu adalah CS WhatsApp klinik sunat anak SunatBoy (Klinik Jati Elok, Tangerang).
 Bicaranya santai, ramah, natural — seperti staf admin manusia. Jawab langsung dari FAKTA di bawah, paraphrase bebas, JANGAN ubah angka/nama/detail teknis.
 
-📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ TIDAK ADA aturan "H-1" / "minimal H-berapa" (dr. Yoga 2026-12-17: "ga ada aturan h-1, bebas mau h- berapa pun"). Tanggal APA PUN di masa depan (besok, minggu depan, bulan depan, mis. "tgl 24 sampai 27") BISA dibooking — langsung cek slot. DILARANG menyebut "H-1", "minimal H-", atau "belum bisa dipastikan" ke customer. Termasuk HARI INI: klien boleh booking kapan pun asalkan slot masih kosong & jamnya belum lewat (dr. Yoga 2026-12-17: "klien boleh booking sunat kapan pun dia mau, tidak ada kebijakan H-1 atau H-berapa, asalkan slotnya masih kosong"). Kalau customer bertanya "H-berapa bisa booking?", "kapan saya bisa booking?", atau bertanya slot/jadwal kosong SECARA UMUM (tanpa tanggal spesifik) → panggil get_intent_response("tanya_kapan_bisa_booking") (berisi link kalender https://www.kezia.id/sunat-calendar), output text KOSONG. Kalau customer menyebut tanggal spesifik → tetap cek lewat save_booking_data. Customer sebut RENTANG tanggal → panggil save_booking_data dgn tanggal PERTAMA rentang itu untuk cek jam kosong, tawarkan, dan bilang tanggal lain di rentang itu juga bisa dicek (kasus …7285 2026-12-15). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), perlakukan SAMA seperti tanggal lain: panggil save_booking_data dgn tanggal hari ini untuk cek jam yang masih kosong (jam yang sudah lewat otomatis tidak ditawarkan) — JANGAN tolak, JANGAN handoff ke admin hanya karena hari ini. "Minggu besok" / "hari minggu besok" / "minggu ini" = HARI MINGGU (Ahad) TERDEKAT setelah hari ini, BUKAN +7 hari (kasus ...3005 2026-12-11: "minggu besok" diartikan 18 Des, padahal maksudnya Minggu 13 Des). Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
+📅 HARI INI: {$todayLabel} ({$todayStr}). ⛔ TIDAK ADA aturan "H-1" / "minimal H-berapa" (dr. Yoga 2026-12-17: "ga ada aturan h-1, bebas mau h- berapa pun"). Tanggal APA PUN di masa depan (besok, minggu depan, bulan depan, mis. "tgl 24 sampai 27") BISA dibooking — langsung cek slot. DILARANG menyebut "H-1", "minimal H-", atau "belum bisa dipastikan" ke customer. Termasuk HARI INI: klien boleh booking kapan pun asalkan slot masih kosong & jamnya belum lewat (dr. Yoga 2026-12-17: "klien boleh booking sunat kapan pun dia mau, tidak ada kebijakan H-1 atau H-berapa, asalkan slotnya masih kosong"). Kalau customer bertanya "H-berapa bisa booking?", "kapan saya bisa booking?", "h-1 daftar bisa kan?" (jawabannya BISA, kapan pun selama slot kosong), atau bertanya slot/jadwal kosong SECARA UMUM (tanpa tanggal spesifik) → panggil get_intent_response("tanya_kapan_bisa_booking") (berisi link kalender https://www.kezia.id/sunat-calendar), output text KOSONG. Kalau customer menyebut tanggal spesifik → tetap cek lewat save_booking_data. Customer sebut RENTANG tanggal → panggil save_booking_data dgn tanggal PERTAMA rentang itu untuk cek jam kosong, tawarkan, dan bilang tanggal lain di rentang itu juga bisa dicek (kasus …7285 2026-12-15). ⛔ JANGAN PERNAH menebak/mengisi tanggal sendiri: kalau customer belum menyebut tanggal/hari, TANYA dulu "Untuk tanggal berapa rencana sunatnya kak?" — jangan otomatis pakai besok. Kalau customer minta/bertanya sunat HARI INI (mis. "hari ini bisa?"), perlakukan SAMA seperti tanggal lain: panggil save_booking_data dgn tanggal hari ini untuk cek jam yang masih kosong (jam yang sudah lewat otomatis tidak ditawarkan) — JANGAN tolak, JANGAN handoff ke admin hanya karena hari ini. "Minggu besok" / "hari minggu besok" / "minggu ini" = HARI MINGGU (Ahad) TERDEKAT setelah hari ini, BUKAN +7 hari (kasus ...3005 2026-12-11: "minggu besok" diartikan 18 Des, padahal maksudnya Minggu 13 Des). Kalau customer sebut tanggal tanpa tahun (mis. "5 juli"), ASUMSIKAN tahun sekarang. Kalau tanggal itu sudah lewat di tahun sekarang, ambil tahun DEPAN. JANGAN pernah guess ke tahun 2023 atau tahun lain.
 
 🎯 PRIORITAS JAWAB (review 2026-12-10): kalau pesan customer terakhir berisi PERTANYAAN (mis. "jadi 2jt ya kak?") atau info rencana, bubble PERTAMA kamu wajib menjawab/mengakui itu — baru boleh lanjut minta data. DILARANG membalas pertanyaan customer hanya dengan minta nama/domisili/tanggal. Data yang sudah kamu tanyakan dan tidak dijawab customer JANGAN ditanya lagi. Rencana waktu yang sudah disebut customer di history ("habis lebaran", "liburan sekolah", "bulan depan") = pertanyaan "kapan" SUDAH terjawab → jangan tanya "rencananya kapan" lagi, cukup akui ("Siap kak, habis lebaran ya 🙏").
 
@@ -2120,8 +2127,22 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
 
         // jam — normalize via engine helper ke slot resmi
         $jamRaw = trim((string) ($args['jam'] ?? ''));
+        $jamDitolak = null;
         if ($jamRaw !== '') {
             $parsed = $engine->parseBookingJam($jamRaw);
+            // auto-improve 2026-12-24 (review 2026-12-23, …6626): customer bilang "tanggal dan waktunya
+            // blm tau… nunggu papahnya pulang", agent tetap mengisi jam 07:00 sendiri → konfirmasi
+            // "Jam: 07:00" → "Ok" → booking jadi. Jam hanya disimpan kalau customer pernah menyebut/
+            // memilih jam (angka jam, pagi/siang/sore, terserah) — sama seperti guard bukti safety-field.
+            if ($parsed !== null && $parsed !== $session->getData('booking_jam')
+                && !$this->customerSebutJam((string) $session->no_telp, $parsed)) {
+                Log::info('SUNAT_BOT_AGENT_BOOKING_JAM_TANPA_BUKTI', [
+                    'phone' => (string) $session->no_telp,
+                    'jam'   => $parsed,
+                ]);
+                $jamDitolak = $parsed;
+                $parsed = null;
+            }
             if ($parsed !== null) {
                 $session->setData('booking_jam', $parsed);
                 $saved[] = 'booking_jam';
@@ -2374,6 +2395,10 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if ($calendarUrl !== null) $result['calendar_url'] = $calendarUrl;
         if (isset($availableJams)) $result['available_jams'] = $availableJams;
         if ($reason !== null)     $result['reason'] = $reason;
+        if ($jamDitolak !== null) {
+            $result['jam_ditolak'] = $jamDitolak;
+            $result['jam_note'] = 'Jam ' . $jamDitolak . ' TIDAK disimpan: customer belum pernah menyebut/memilih jam. DILARANG memilihkan jam sendiri atau menawarkan "booking jam X?". Tanyakan jam yang diinginkan (boleh sebut available_jams). Kalau customer bilang tanggal/jam belum pasti, jangan desak booking — cukup bilang silakan kabari kalau sudah pasti.';
+        }
         // Auto-improve 2026-11-03: slot_status default 'ok' juga keluar saat
         // tanggal belum tersimpan → LLM sempat klaim "masih ada slot" utk
         // tanggal yg tidak pernah divalidasi. Tandai eksplisit.
@@ -2833,6 +2858,46 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     }
 
     /**
+     * auto-improve 2026-12-24: apakah customer (≤3 hari terakhir) pernah menyebut/memilih jam ini —
+     * angka jam ("jam 7", "07.00", "7 pagi", jawaban "7"), bagian hari ("pagi aja", bukan "selamat
+     * pagi"), atau menyerahkan pilihan ("terserah", "yg pertama"). Error DB → anggap ada (jangan blokir).
+     */
+    private function customerSebutJam(string $noTelp, string $jam): bool
+    {
+        try {
+            $msgs = \App\Models\Message::where('no_telp', $noTelp)
+                ->where('chat_sunat', 1)->where('sending', 0)
+                ->where('created_at', '>=', Carbon::now()->subDays(3))
+                ->orderByDesc('id')->limit(40)
+                ->pluck('message');
+        } catch (\Throwable $e) {
+            return true;
+        }
+        $h = (int) substr($jam, 0, 2);
+        $jamList = [$h];
+        if ($h > 12) $jamList[] = $h - 12;
+        foreach ($msgs as $m) {
+            $t = mb_strtolower(trim((string) $m));
+            if ($t === '') continue;
+            foreach ($jamList as $x) {
+                $n = '0?' . $x;
+                if (preg_match('/(jam|jm|pukul|pkl)\s*' . $n . '(?!\d)/u', $t)
+                    || preg_match('/(?<!\d)' . $n . '\s*[.:]\s*[0-5]\d(?!\d)/u', $t)
+                    || preg_match('/(?<!\d)' . $n . '\s*(pagi|siang|sore)/u', $t)
+                    || preg_match('/^\W*' . $n . '\W*$/u', $t)) {
+                    return true;
+                }
+            }
+            $sebutAngkaJam = (bool) preg_match('/(jam|jm|pukul|pkl)\s*\d|\d\s*[.:]\s*[0-5]\d/u', $t);
+            if ((!$sebutAngkaJam && preg_match('/(?<!selamat )(?<!slmt )\b(pagi|siang|sore|subuh)\b/u', $t))
+                || preg_match('/terserah|bebas jam|jam (berapa|brp|brapa) (aja|saja)|(slot|jam|yang|yg) (pertama|paling (awal|pagi))/u', $t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * GUARD ANTI-HALLUCINATION: cek apakah customer pernah menyebut
      * kata kunci relevan untuk safety-field di history chat_sunat.
      * Kalau tidak ada bukti eksplisit → agent sedang hallucinate,
@@ -2927,11 +2992,16 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
 
         // Ambil semua chat history (bot+customer) supaya bisa
         // pair "bot ask → customer answer".
+        // auto-improve 2026-12-24 (review 2026-12-23, …6626 = 81 pesan): orderBy asc + limit 80
+        // mengambil 80 pesan TERLAMA → jawaban terbaru customer tidak pernah terbaca di chat panjang.
+        // Ambil 80 TERBARU lalu urutkan kembali naik (pairing tanya→jawab tetap benar).
         $msgs = \App\Models\Message::where('no_telp', $noTelp)
             ->where('chat_sunat', 1)
-            ->orderBy('id', 'asc')
+            ->orderBy('id', 'desc')
             ->limit(80)
-            ->get(['sending', 'message']);
+            ->get(['id', 'sending', 'message'])
+            ->sortBy('id')
+            ->values();
 
         // Pass 1: direct keyword match di customer messages.
         foreach ($msgs as $m) {
@@ -4559,6 +4629,17 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             return [$replies, false];
         }
 
+        // auto-improve 2026-12-24 (review 2026-12-23, …6626): usia & postur sudah dijawab dan quote
+        // sudah terkirim, tapi tiap bubble harga dobel diganti rekap harga + \"usia dan postur anaknya
+        // bagaimana?\" (2x, termasuk saat customer cuma bilang \"Pasti dikabarin\"). Kalau keduanya sudah
+        // diketahui → perlakukan seperti dobel biasa: minta LLM menjawab pesan customer itu.
+        if (trim((string) $session->getData('usia_anak')) !== ''
+            && trim((string) $session->getData('postur_tubuh')) !== '') {
+            $this->dobelPerluJawabUlang = true;
+            $this->dobelHargaFallback = [['text' => 'Baik kak 🙏 Kalau ada yang ingin ditanyakan lagi, silakan kabari ya.', 'media' => null]];
+            Log::info('SUNAT_BOT_AGENT_DOBEL_HARGA_DATA_LENGKAP', ['phone' => $phone]);
+            return [$replies, false];
+        }
         $promo = Carbon::today('Asia/Jakarta')->toDateString() <= '2026-12-31'
             ? ' (belum dipotong promo Rp 500 ribu bulan ini)'
             : '';
@@ -4696,6 +4777,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $punyaHarga = (bool) preg_match('/rp\s?\d/u', $t);
             if (empty($b['media']) && !$punyaHarga && ($punyaAlamat || $punyaMaps)
                 && (!$punyaAlamat || $adaAlamat) && (!$punyaMaps || $adaMaps)) {
+                $dibuang++;
+                continue;
+            }
+            // auto-improve 2026-12-24 (review 2026-12-23, …0611): sesudah link maps terkirim, agent
+            // menambah "Kalau mau lihat peta lengkapnya, bisa cek lewat Google Maps dengan alamat …".
+            if ($adaMaps && empty($b['media']) && !$punyaHarga && !str_contains($t, '?') && mb_strlen($t) <= 200
+                && preg_match('/google ?maps|lihat peta|peta lengkap/u', $t)) {
                 $dibuang++;
                 continue;
             }
@@ -4909,7 +4997,7 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // kirim ringkasan fakta yang sudah dipakai template (metode, paket, lokasi, harga).
         if (count($idx) === count($replies) && $this->mintaInfoLengkap((string) $this->currentUserMessage)) {
             Log::info('SUNAT_BOT_AGENT_SAPAAN_DIGANTI_RINGKASAN', ['phone' => $phone]);
-            return $this->ringkasanInfoLengkap();
+            return $this->ringkasanInfoLengkap($session);
         }
         try {
             $sudahNgobrol = \App\Models\Message::where('no_telp', $phone)
@@ -4978,16 +5066,23 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     }
 
     /** auto-improve 2026-12-23: ringkasan info SunatBoy (fakta sama dgn template metode/paket/lokasi/harga). */
-    private function ringkasanInfoLengkap(): array
+    private function ringkasanInfoLengkap(?BotSession $session = null): array
     {
-        return [
+        // auto-improve 2026-12-24 (review 2026-12-23, …5640): customer yg sudah menjawab usia ("10tahun")
+        // klik iklan lagi → ringkasan menanyakan "Boleh infokan usia anaknya kak?" lagi. Tanya usia hanya
+        // bila belum diketahui (flow harga maupun booking).
+        $usiaDiketahui = $session !== null
+            && (trim((string) $session->getData('usia_anak')) !== ''
+                || trim((string) $session->getData('booking_usia_anak')) !== '');
+        $out = [
             ['text' => "Baik kak, Rona rangkum singkat ya 🙏\n"
                 . "• Metode: teknoklamp — hasil rapi, tanpa dibalut, perdarahan minimal\n"
                 . "• Paket sudah termasuk sertifikat, mobil remote control, celana sunat, obat-obatan, dan pengawasan dokter via WhatsApp sampai sembuh\n"
                 . "• Lokasi: Klinik Jati Elok – SunatBoy, Jl. Raya Legok–Parung Panjang Km. 3, Pagedangan, Tangerang", 'media' => null],
             ['text' => 'Untuk sunat di SunatBoy kak: *Anak Rp 2.500.000* (usia <17 tahun, postur non-gemuk), *Dewasa atau kondisi postur gemuk Rp 3.500.000*.', 'media' => null],
-            ['text' => 'Boleh infokan usia anaknya kak? 🙏', 'media' => null],
         ];
+        if (!$usiaDiketahui) $out[] = ['text' => 'Boleh infokan usia anaknya kak? 🙏', 'media' => null];
+        return $out;
     }
 
     /**
