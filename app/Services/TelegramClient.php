@@ -134,6 +134,16 @@ class TelegramClient
         ]);
     }
 
+    /** Ganti teks pesan (dipakai pesan konfirmasi ⚡ Auto-approve rujukan, dr. Yoga 2026-12-24). */
+    public function editMessageText(int|string $chatId, int $messageId, string $text, array $extra = []): array
+    {
+        return $this->call('editMessageText', array_merge([
+            'chat_id'    => $chatId,
+            'message_id' => $messageId,
+            'text'       => $text,
+        ], $extra));
+    }
+
     /**
      * Callback query harus di-answer dalam 15 detik supaya loading
      * spinner di tombol hilang. Kalau tidak di-answer, user melihat

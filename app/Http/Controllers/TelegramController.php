@@ -834,7 +834,91 @@ class TelegramController extends Controller
                 $status === -1
                     ? ['text' => '❌ REJECTED' . ($jam ? " {$jam}" : ''), 'callback_data' => 'rjk_done:' . $rujukanId]
                     : ['text' => '❌ Reject', 'callback_data' => 'rjk_no:' . $rujukanId],
+                ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId],
             ]]]);
+        }
+    }
+
+    /**
+     * Tombol ⚡ Auto-approve di notifikasi RUJUKAN BARU (dr. Yoga 2026-12-24).
+     * auto   → kirim pesan konfirmasi (Ya / Batal) supaya salah tekan bisa dibatalkan.
+     * autook → simpan kode ICD-10 rujukan ke rujukan_auto_approve_icds (dibaca
+     *          RujukanTelegramNotifier di kezia: rujukan berikutnya dgn kode ini
+     *          langsung approved tanpa Telegram), lalu approve rujukan ini juga.
+     * autono → batal, tidak ada yang diubah.
+     * $origMsgId = message_id notifikasi asal (dibawa di callback konfirmasi).
+     */
+    private function handleRujukanAutoApprove(string $callbackId, int $chatId, int $messageId, string $aksi, int $rujukanId, int $origMsgId): void
+    {
+        $reviewer = (int) env('TELEGRAM_RUJUKAN_REVIEWER_CHAT_ID', 5231471981);
+        if ($chatId !== $reviewer) {
+            $this->tg->answerCallbackQuery($callbackId, 'Tidak diizinkan.', true);
+            return;
+        }
+        $d = \DB::table('rujukans as r')
+            ->leftJoin('diagnosas as dg', 'dg.id', '=', 'r.diagnosa_id')
+            ->leftJoin('icd10s as i', 'i.id', '=', 'dg.icd10_id')
+            ->where('r.id', $rujukanId)
+            ->first(['r.id', 'r.tenant_id', 'r.approved', 'dg.diagnosa', 'i.kode_icd10', 'i.diagnosaICD']);
+        if (!$d) {
+            $this->tg->answerCallbackQuery($callbackId, 'Rujukan tidak ditemukan.', true);
+            return;
+        }
+        $kode = strtoupper(str_replace('.', '', trim((string) $d->kode_icd10)));
+        if ($kode === '') {
+            $this->tg->answerCallbackQuery($callbackId, 'Diagnosa rujukan ini tidak punya kode ICD-10.', true);
+            return;
+        }
+        $kodeTampil = strlen($kode) > 3 ? substr($kode, 0, 3) . '.' . substr($kode, 3) : $kode;
+        $nama = trim((string) ($d->diagnosaICD ?: $d->diagnosa));
+        $tenant = (int) ($d->tenant_id ?: 1);
+
+        if ($aksi === 'auto') {
+            $sudah = \DB::table('rujukan_auto_approve_icds')->where('tenant_id', $tenant)->where('kode_icd10', $kode)->exists();
+            if ($sudah) {
+                $this->tg->answerCallbackQuery($callbackId, "{$kodeTampil} sudah otomatis di-approve.", true);
+                return;
+            }
+            $this->tg->answerCallbackQuery($callbackId, 'Konfirmasi dulu ya');
+            $this->tg->sendMessage($chatId,
+                "⚡ *Auto-approve diagnosa ini?*\n\n"
+                . "*[{$kodeTampil}]* " . $this->mdx($nama) . "\n\n"
+                . "Rujukan berikutnya dengan kode ini akan langsung disetujui otomatis dan *tidak dikirim lagi ke Telegram*. "
+                . "Rujukan ini juga ikut di-approve.",
+                ['parse_mode' => 'Markdown', 'reply_markup' => ['inline_keyboard' => [[
+                    ['text' => '✅ Ya, auto-approve', 'callback_data' => "rjk_autook:{$rujukanId}:{$messageId}"],
+                    ['text' => '✖️ Batal', 'callback_data' => "rjk_autono:{$rujukanId}:{$messageId}"],
+                ]]]]
+            );
+            return;
+        }
+
+        if ($aksi === 'autono') {
+            $this->tg->answerCallbackQuery($callbackId, 'Dibatalkan');
+            if ($messageId > 0) {
+                $this->tg->editMessageText($chatId, $messageId, "✖️ Auto-approve *[{$kodeTampil}]* dibatalkan. Tidak ada yang diubah.", ['parse_mode' => 'Markdown']);
+            }
+            return;
+        }
+
+        // autook
+        \DB::table('rujukan_auto_approve_icds')->updateOrInsert(
+            ['tenant_id' => $tenant, 'kode_icd10' => $kode],
+            ['nama' => mb_substr($nama, 0, 255), 'rujukan_id' => $rujukanId, 'chat_id' => $chatId, 'created_at' => now(), 'updated_at' => now()]
+        );
+        Log::info('RUJUKAN_AUTO_APPROVE_DITAMBAH', ['kode' => $kode, 'rujukan_id' => $rujukanId, 'chat_id' => $chatId]);
+        if ((int) $d->approved !== 1) {
+            // Pakai handler tombol Approve yang sama: status, log review, notif grup bila sebelumnya ditolak, update tombol asal.
+            $this->handleRujukanApprove($callbackId, $chatId, $origMsgId, 'ok', $rujukanId);
+        } else {
+            $this->tg->answerCallbackQuery($callbackId, "{$kodeTampil} ditambahkan ke auto-approve ✅");
+        }
+        if ($messageId > 0) {
+            $this->tg->editMessageText($chatId, $messageId,
+                "✅ *[{$kodeTampil}]* " . $this->mdx($nama) . " sekarang *otomatis di-approve*.\n"
+                . "Rujukan berikutnya dengan kode ini tidak dikirim lagi ke Telegram."
+                . ((int) $d->approved !== 1 ? "\nRujukan ini juga sudah di-approve." : ''),
+                ['parse_mode' => 'Markdown']);
         }
     }
 
@@ -888,6 +972,7 @@ class TelegramController extends Controller
             $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
                 ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
                 ['text' => '❌ REJECTED ' . now()->format('d/m H:i'), 'callback_data' => 'rjk_done:' . $rujukanId],
+                ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId],
             ]]]);
         }
 
@@ -1033,6 +1118,12 @@ class TelegramController extends Controller
 
         if (preg_match('/^rjk_(ok|no|done):(\d+)$/', $data, $m)) {
             $this->handleRujukanApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2]);
+            return;
+        }
+
+        // ⚡ Auto-approve diagnosa (dr. Yoga 2026-12-24): rjk_auto → konfirmasi; rjk_autook/rjk_autono → jalankan/batal.
+        if (preg_match('/^rjk_(auto|autook|autono):(\d+)(?::(\d+))?$/', $data, $m)) {
+            $this->handleRujukanAutoApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2], (int) ($m[3] ?? 0));
             return;
         }
 
