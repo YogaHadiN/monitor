@@ -2431,6 +2431,35 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      *
      * @return array{0:array, 1:array<array>}
      */
+    /**
+     * True kalau bot sudah mengirim summary konfirmasi booking ("mohon konfirmasi data booking … balas
+     * *ya*") dan sesudahnya ada pesan customer (= jawaban atas summary itu).
+     */
+    private function summaryKonfirmasiSudahTerkirim(string $noTelp): bool
+    {
+        if ($noTelp === '') return true;
+        try {
+            $msgs = \App\Models\Message::where('no_telp', $noTelp)
+                ->where('chat_sunat', 1)
+                ->where('created_at', '>=', Carbon::now()->subDays(2))
+                ->orderByDesc('id')
+                ->limit(30)
+                ->get(['id', 'sending', 'message']);
+            $adaCustomerSesudah = false;
+            foreach ($msgs as $m) {
+                if ((int) $m->sending === 0) { $adaCustomerSesudah = true; continue; }
+                $t = mb_strtolower((string) $m->message);
+                if (str_contains($t, 'jadwal sunat berhasil dibuat')) return false; // summary lama sudah dipakai
+                if (str_contains($t, 'konfirmasi data booking') || str_contains($t, 'untuk kami booking-kan')) {
+                    return $adaCustomerSesudah;
+                }
+            }
+            return false;
+        } catch (\Throwable $e) {
+            return true; // jangan blok booking karena error query
+        }
+    }
+
     private function toolFinalizeBooking(BotSession $session, array $args = []): array
     {
         $missing = [];
@@ -2464,6 +2493,14 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         // Kalau LLM lie (pass true saat customer belum confirm), tanggung
         // jawab di prompt + model (gpt-4.1 reliable).
         $isConfirmation = (bool) ($args['customer_confirmed'] ?? false);
+        // auto-improve 2026-12-25 (review 2026-12-24, …6626): summary konfirmasi + finalize keluar di
+        // TURN YANG SAMA (customer cuma jawab "Engga ada" utk keluhan) → booking jadi tanpa customer
+        // pernah melihat summary (melanggar aturan dr. Yoga 2026-08-16 "WAJIB KONFIRMASI DULU").
+        // Gate struktural: summary harus sudah terkirim SEBELUM pesan customer terakhir.
+        if ($isConfirmation && !$this->summaryKonfirmasiSudahTerkirim((string) $session->no_telp)) {
+            Log::info('SUNAT_BOT_AGENT_FINALIZE_TANPA_SUMMARY', ['phone' => (string) $session->no_telp]);
+            $isConfirmation = false;
+        }
         if (!$isConfirmation) {
             return [
                 ['ok' => false, 'error' => 'customer belum konfirmasi eksplisit. WAJIB tampilkan summary booking (nama, tanggal, jam, usia, BB) + biaya "mulai Rp 2.500.000, bisa lebih kalau ada kondisi khusus" sbg text reply, TUNGGU customer bilang "ya"/"setuju"/"ok" dulu baru call finalize_booking. Jangan finalize di turn ini.'],
@@ -3663,16 +3700,25 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                 ->where('created_at', '>=', now()->subDays(180))
                 ->orderByDesc('tanggal')
                 ->limit(3)
-                ->get(['tanggal', 'nama_pasien', 'nama_panggilan', 'status']);
+                ->get(['tanggal', 'jam', 'nama_pasien', 'nama_panggilan', 'status']);
             if ($jadwal->count() > 0) {
                 $items = [];
+                $adaAktif = false;
                 foreach ($jadwal as $j) {
-                    $tglLabel = \Carbon\Carbon::parse($j->tanggal)->isoFormat('D MMM Y');
+                    $tglLabel = \Carbon\Carbon::parse($j->tanggal)->locale('id')->isoFormat('dddd, D MMM Y');
                     $panggilan = !empty($j->nama_panggilan) ? ' (' . $j->nama_panggilan . ')' : '';
-                    $items[] = $j->nama_pasien . $panggilan . ' @ ' . $tglLabel . ' [' . $j->status . ']';
+                    $jamLabel = !empty($j->jam) ? ' jam ' . substr((string) $j->jam, 0, 5) : '';
+                    $items[] = $j->nama_pasien . $panggilan . ' @ ' . $tglLabel . $jamLabel . ' [' . $j->status . ']';
+                    if ($j->status === 'BOOKED' && $j->tanggal >= now('Asia/Jakarta')->toDateString()) $adaAktif = true;
                 }
                 $lines[] = '- 📅 Booking sebelumnya (anak yg pernah di-booking): ' . implode('; ', $items);
                 $lines[] = '- ℹ️ Kalau customer tanya booking BARU utk anak yg SAMA, pakai nama dari list di atas, JANGAN tanya ulang. Kalau anak BERBEDA, baru tanya nama anak baru.';
+                if ($adaAktif) {
+                    // auto-improve 2026-12-25 (review 2026-12-24, …6626): customer sudah BOOKED 1 Jan 07:00,
+                    // minta "jam 7" → tool bilang terisi → bot jawab "jam 07:00 sudah terisi" ke pemilik slot
+                    // itu sendiri, lalu bikin booking KEDUA (09:00) utk anak yg sama.
+                    $lines[] = '- ⚠️ Booking [BOOKED] di atas yg tanggalnya belum lewat = JADWAL MILIK CUSTOMER INI SENDIRI. Kalau customer menyebut tanggal/jam yg sama, atau tool bilang jam itu terisi, DILARANG bilang "sudah terisi" — sampaikan "kakak sudah terdaftar untuk [nama] [hari, tanggal] jam [jam] ✅". DILARANG membuat booking kedua utk anak yg sama; kalau customer jelas minta GANTI tanggal/jam, jangan finalize booking baru — sampaikan admin kami (Rona) akan bantu ubah jadwalnya lalu `handoff_to_admin`.';
+                }
             }
         } catch (\Throwable $e) {
             Log::warning('SUNAT_BOT_AGENT_HISTORY_RENDER_FAIL', ['phone' => $phone, 'err' => $e->getMessage()]);
