@@ -651,7 +651,10 @@ class WablasController extends Controller
             // tanpa kata kunci — KECUALI jelas mau mendaftar → auto-reply pendaftaran via Telegram.
             $kanalWa   = !in_array(($this->provider ?? 'wablas'), ['telegram', 'gowa_kezia'], true);
             $niatDaftar = \App\Support\NiatDaftar::cek((string) $this->message);
-            if ($kanalWa && !$niatDaftar && trim((string) $this->message) !== '') {
+            // dr. Yoga 2026-12-24: gambar/video/voice tanpa caption (message kosong) juga masuk chat
+            // admin — sebelumnya chat_admin=0 sehingga foto pasien tidak tampil di /messages/{no_telp}.
+            $adaMedia = !empty($this->image_url) || !empty($this->video_url) || !empty($this->audio_url);
+            if ($kanalWa && !$niatDaftar && (trim((string) $this->message) !== '' || $adaMedia)) {
                 $dalamChatAdmin = true;
                 $sudahDibalas   = 0;
             }
