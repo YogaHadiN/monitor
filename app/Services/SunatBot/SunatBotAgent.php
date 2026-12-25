@@ -325,7 +325,7 @@ class SunatBotAgent
                 // (kasus …8808 dikirimi alamat tanpa diminta).
                 if ($toolName === 'get_intent_response'
                     && trim((string) ($args['slug'] ?? '')) === 'pertanyaan_lokasi'
-                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya|\bmn\b|daerah mana|sebelah mana|(tangerang|tangsel|parung|legok|pagedangan)\s*(mana|mn)\b/u', mb_strtolower((string) $this->currentUserMessage))) {
+                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya|\bmn\b|daerah mana|sebelah mana|(tangerang|tangsel|parung|legok|pagedangan)\s*(mana|mn)\b|daerah\s+\S+\s+(ada|buka)\b|\b(ada|buka)\s+(cabang|daerah)\b|\bdi\s+\S+\s+ada\s*(ga|gak|nggak|ngga|enggak|engga|tidak|ndak|ngak)\b/u', mb_strtolower((string) $this->currentUserMessage))) {
                     Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_LOKASI', ['phone' => $session->no_telp]);
                     $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan lokasi/alamat di pesan ini. JANGAN kirim alamat/maps. Jawab hanya yang ditanya.'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
@@ -4568,6 +4568,21 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $replies = [['text' => 'Untuk promo potongan Rp 500 ribu bulan ini 🎉 syarat & ketentuannya akan diinfokan langsung secara pribadi oleh admin kami, Rona. Mohon ditunggu ya kak 🙏', 'media' => null]];
             $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
             Log::info('SUNAT_BOT_AGENT_PROMO_SNK', ['phone' => $session->no_telp]);
+            return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
+        }
+
+        // SunatBot auto-improve 2026-12-26 (review 2026-12-25, kasus …5430): customer menghitung sendiri harga
+        // setelah promo ("Berarti kalo promo jadi 2.000.000 ya kak?") — LLM mengabaikannya & lanjut bertanya
+        // riwayat kesehatan. Jawab deterministik sesuai aturan prompt (tidak mengiyakan/membantah angka).
+        // Hanya pesan 1 baris (bubble gabungan dgn jawaban lain tetap ke LLM agar jawaban lain tidak hilang).
+        $hitungSendiri = $sebutPromo && !$tanyaSnk && !str_contains($m, "\n")
+            && (bool) preg_match('/\b[1-4] ?(jt|juta)\b|\b[1-4][.,]\d{3}[.,]\d{3}\b|\b[1-4][.,]\d ?(jt|juta)\b|\b[1-4]\d{3} ?(rb|ribu|k)\b/u', $m)
+            && (bool) preg_match('/jadi|berarti|brarti|brti|\bjd\b|tinggal|\?|\bya\b|\bkan\b/u', $m);
+        if ($hitungSendiri) {
+            $replies = [['text' => 'Harga yang kami sebutkan itu harga normal paket kak, dan bulan ini ada potongan promo Rp 500 ribu 🎉 Untuk S&K dan harga finalnya nanti dikonfirmasi langsung oleh admin kami, Rona ya kak 🙏', 'media' => null]];
+            $this->notifikasiAdminPromoSnk($session);
+            $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+            Log::info('SUNAT_BOT_AGENT_PROMO_HITUNG_SENDIRI', ['phone' => $session->no_telp]);
             return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
         }
 
