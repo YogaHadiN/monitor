@@ -297,6 +297,30 @@ class SunatBotAgent
                     continue;
                 }
 
+                // dr. Yoga 2026-12-24 (kasus ...9739): anak ABK takut ngamuk → bot kirim
+                // template "bius nyaman, asyik main PS", admin bilang sebaliknya (RS bius umum).
+                // Kalau pesan/riwayat sesi menyebut ABK/autis/ADHD/hiperaktif/berkebutuhan
+                // khusus, template bius DIBLOK — serahkan ke admin/dokter.
+                if ($toolName === 'get_intent_response'
+                    && trim((string) ($args['slug'] ?? '')) === 'pertanyaan_jarum_bius') {
+                    $abkRe = '/\babk\b|autis|autism|\basd\b|adhd|hiperaktif|hyperaktif|berkebutuhan khusus|kebutuhan khusus|down ?syndrom|tantrum|ngamuk/u';
+                    $teksSesi = mb_strtolower((string) $this->currentUserMessage . ' '
+                        . json_encode($session->collected_data ?? [], JSON_UNESCAPED_UNICODE));
+                    if (preg_match($abkRe, $teksSesi)) {
+                        Log::info('SUNAT_BOT_AGENT_BLOCK_BIUS_ABK', ['phone' => $session->no_telp, 'msg' => mb_substr((string) $this->currentUserMessage, 0, 120)]);
+                        $toolResult = [
+                            'ok'    => false,
+                            'error' => 'Anak ABK/berkebutuhan khusus: JANGAN kirim template bius/main PS dan JANGAN jelaskan perilaku/penanganan anak. Jawab singkat: "Untuk kondisi ini nanti admin/dokter kami yang jelaskan langsung ya kak 🙏" dan pastikan handoff_to_admin.',
+                        ];
+                        $messages[] = [
+                            'role'         => 'tool',
+                            'tool_call_id' => $callId,
+                            'content'      => json_encode($toolResult, JSON_UNESCAPED_UNICODE),
+                        ];
+                        continue;
+                    }
+                }
+
                 // dr. Yoga 2026-12-09: alamat+maps (4 bubble) hanya kalau customer tanya lokasi
                 // (kasus …8808 dikirimi alamat tanpa diminta).
                 if ($toolName === 'get_intent_response'
@@ -953,6 +977,7 @@ Kapan sebutkan link ini:
    - Anak gemuk / obesitas (faktor risiko anestesi)
    - Riwayat penyakit (jantung, kelainan pembekuan darah, dll)
    → Engine otomatis handoff kalau customer sebut kondisi ini, jangan kamu reply panjang sendiri.
+   🚫 Untuk ABK/autisme/ADHD/hiperaktif/berkebutuhan khusus (termasuk setelah handoff): JANGAN jawab pertanyaan soal perilaku/penanganan anak (takut ngamuk, rewel, tantrum, bisa dibius/ditenangkan atau tidak, aman atau tidak). JANGAN pakai template "biusnya nyaman / anak asyik main PS / tidak sakit". Cukup jawab singkat: "Untuk kondisi ini nanti admin/dokter kami yang jelaskan langsung ya kak 🙏" (review 2026-12-24, dr. Yoga — admin bisa menyarankan RS dgn bius umum).
 
 🤒 KONDISI AKUT (demam / muntah / diare / batuk pilek berat / infeksi aktif):
    Kalau customer bilang anaknya lagi DEMAM / MUNTAH / DIARE / SAKIT AKUT → **JAWAB LANGSUNG, JANGAN handoff, JANGAN "cek ke tim"**. Ini bukan kondisi khusus permanen — cukup arahkan tunggu sembuh dulu.
