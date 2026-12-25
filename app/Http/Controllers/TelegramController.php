@@ -1484,6 +1484,21 @@ class TelegramController extends Controller
                 ->where('whatsapp_bot_service_id', 12)
                 ->whereRaw("DATE_ADD(updated_at, interval 1 hour) > '" . date('Y-m-d H:i:s') . "'")
                 ->exists();
+            // dr. Yoga 2026-12-25: foto/video/voice pasien yang masih dalam percakapan dgn admin
+            // (ada chat admin ≤24 jam terakhir) juga tampil di /messages, walau sesi bot svc 12
+            // (1 jam) sudah lewat — sama seperti WhatsApp. Nomor staf dikecualikan (mereka kirim
+            // ratusan foto pemeriksaan ke bot; bukan chat pasien).
+            if (!$dalamChatAdmin && !empty($noTelp)) {
+                $varian = array_values(array_unique(array_filter([
+                    $noTelp,
+                    str_starts_with($noTelp, '62') ? '0' . substr($noTelp, 2) : null,   // stafs disimpan 08xx
+                ])));
+                $nomorStaf = \DB::table('stafs')->where(fn ($q) => $q->whereIn('no_hp', $varian)->orWhereIn('no_telp', $varian))->exists();
+                $dalamChatAdmin = !$nomorStaf && \App\Models\Message::where('tenant_id', 1)->where('no_telp', $noTelp)
+                    ->where('chat_admin', 1)
+                    ->where('tanggal', '>=', now()->subDay())
+                    ->exists();
+            }
 
             \App\Models\Message::create([
                 'no_telp'          => $noTelp,
