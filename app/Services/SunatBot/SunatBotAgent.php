@@ -753,6 +753,7 @@ class SunatBotAgent
         $replies = $this->buangMetodeUlang($session, $replies, (string) $userMessage);
         $replies = $this->buangParafraseDurasiSembuh($session, $replies);
         $replies = $this->gantiSapaanTengahObrolan($session, $replies);
+        $replies = $this->jawabJamPraktikTerlewat($session, $replies, (string) $userMessage);
         // dr. Yoga 2026-12-15 ("info promonya ga konsisten"): pass terakhir — balasan hasil
         // jawab-ulang / konfirmasi booking yg menyebut harga tetap wajib menyebut promo potongan.
         $replies = $this->tambahInfoPromoDesember($replies);
@@ -5057,6 +5058,37 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if (!$adaTeks) return $replies;
         Log::info('SUNAT_BOT_AGENT_DROP_METODE_ULANG', ['phone' => $session->no_telp, 'dibuang' => count($buang)]);
         return $sisa;
+    }
+
+    /**
+     * auto-improve 2026-12-27 (review 2026-12-26, …6651): "brp biaya nya dan jadwal nya hari apa
+     * aja" → bot kirim metode + harga + tanya usia, pertanyaan hari/jadwal tidak dijawab dan
+     * customer pergi. Kalau pesan menanyakan hari/jam buka (bukan cek slot tanggal tertentu) dan
+     * tidak ada bubble yg menyebut jam praktik, sisipkan 1 bubble JAM PRAKTIK sebelum pertanyaan
+     * penutup.
+     */
+    private function jawabJamPraktikTerlewat(BotSession $session, array $replies, string $userMessage): array
+    {
+        if ($replies === []) return $replies;
+        $m = mb_strtolower($userMessage);
+        $tanyaJam = preg_match('/jadwal\s*(nya|ny)?\s*(hari apa|apa aja|apa saja|kapan aja|kapan saja)|hari apa (aja|saja|aj)\b|buka (jam|hari) (apa|berapa)|jam (berapa )?(buka|tutup)|buka(nya)? jam berapa|jam (praktik|praktek|operasional|buka)|jadwal (dokter|praktik|praktek|buka|operasional)/u', $m);
+        if (!$tanyaJam) return $replies;
+        // pesan menyebut tanggal/hari tertentu → itu cek slot, biar alur booking yg jawab
+        if (preg_match('/\b\d{1,2}\s*(\/|-|jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)|besok|lusa|hari ini|minggu depan/u', $m)) return $replies;
+        foreach ($replies as $b) {
+            $t = mb_strtolower((string) ($b['text'] ?? ''));
+            if (preg_match('/07[.:]00|senin|setiap hari|kosong|terisi|tersedia/u', $t)) return $replies;
+        }
+        $bubble = ['text' => 'Untuk jadwalnya, klinik kami buka setiap hari Senin–Minggu, jam 07.00–17.00 WIB kak 🙏', 'media' => null];
+        $last = count($replies) - 1;
+        $lastText = (string) ($replies[$last]['text'] ?? '');
+        if (empty($replies[$last]['media']) && str_contains($lastText, '?')) {
+            array_splice($replies, $last, 0, [$bubble]);
+        } else {
+            $replies[] = $bubble;
+        }
+        Log::info('SUNAT_BOT_AGENT_TAMBAH_JAM_PRAKTIK', ['phone' => $session->no_telp]);
+        return array_values($replies);
     }
 
     /**
