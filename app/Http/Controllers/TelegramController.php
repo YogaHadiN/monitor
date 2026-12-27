@@ -826,16 +826,7 @@ class TelegramController extends Controller
         }
 
         if ($messageId > 0) {
-            $jam = $jamAt ? \Carbon\Carbon::parse($jamAt)->format('d/m H:i') : null;
-            $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
-                $status === 1
-                    ? ['text' => '✅ APPROVED' . ($jam ? " {$jam}" : ''), 'callback_data' => 'rjk_done:' . $rujukanId]
-                    : ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
-                $status === -1
-                    ? ['text' => '❌ REJECTED' . ($jam ? " {$jam}" : ''), 'callback_data' => 'rjk_done:' . $rujukanId]
-                    : ['text' => '❌ Reject', 'callback_data' => 'rjk_no:' . $rujukanId],
-                $this->tombolAutoApprove($rujukanId),
-            ]]]);
+            $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->keyboardRujukan($rujukanId));
         }
     }
 
@@ -853,7 +844,7 @@ class TelegramController extends Controller
         $aktif = $kode !== '' && \DB::table('rujukan_auto_approve_icds')
             ->where('tenant_id', (int) (($d->tenant_id ?? 0) ?: 1))->where('kode_icd10', $kode)->exists();
         return $aktif
-            ? ['text' => '↩️ Batalkan auto-approve', 'callback_data' => 'rjk_autoundo:' . $rujukanId]
+            ? ['text' => '↩️ Batalkan auto-approve', 'callback_data' => 'rjk_autoundo:' . $rujukanId, 'style' => 'primary']
             : ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId];
     }
 
@@ -864,9 +855,10 @@ class TelegramController extends Controller
         $st = (int) ($r->approved ?? 0);
         $jam = !empty($r->approved_at) ? ' ' . \Carbon\Carbon::parse($r->approved_at)->format('d/m H:i') : '';
         return ['inline_keyboard' => [[
-            $st === 1 ? ['text' => '✅ APPROVED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId]
+            // Tombol yang sudah ditekan diberi warna (Bot API style): hijau approve, merah reject, biru auto-approve aktif.
+            $st === 1 ? ['text' => '✅ APPROVED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId, 'style' => 'success']
                       : ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
-            $st === -1 ? ['text' => '❌ REJECTED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId]
+            $st === -1 ? ['text' => '❌ REJECTED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId, 'style' => 'danger']
                        : ['text' => '❌ Reject', 'callback_data' => 'rjk_no:' . $rujukanId],
             $this->tombolAutoApprove($rujukanId),
         ]]];
@@ -1003,11 +995,7 @@ class TelegramController extends Controller
         }
 
         if ($messageId > 0) {
-            $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
-                ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
-                ['text' => '❌ REJECTED ' . now()->format('d/m H:i'), 'callback_data' => 'rjk_done:' . $rujukanId],
-                $this->tombolAutoApprove($rujukanId),
-            ]]]);
+            $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->keyboardRujukan($rujukanId));
         }
 
         $hp = preg_replace('/\D+/', '', (string) ($d->no_hp ?: $d->no_telp));
