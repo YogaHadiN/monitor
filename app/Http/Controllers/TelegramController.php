@@ -834,9 +834,42 @@ class TelegramController extends Controller
                 $status === -1
                     ? ['text' => '❌ REJECTED' . ($jam ? " {$jam}" : ''), 'callback_data' => 'rjk_done:' . $rujukanId]
                     : ['text' => '❌ Reject', 'callback_data' => 'rjk_no:' . $rujukanId],
-                ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId],
+                $this->tombolAutoApprove($rujukanId),
             ]]]);
         }
+    }
+
+    /**
+     * Tombol ke-3 di notifikasi rujukan: "⚡ Auto-approve" bila kode ICD belum di daftar,
+     * "↩️ Batalkan auto-approve" bila sudah (dr. Yoga 2026-12-27: tanpa pesan konfirmasi).
+     */
+    private function tombolAutoApprove(int $rujukanId): array
+    {
+        $d = \DB::table('rujukans as r')
+            ->leftJoin('diagnosas as dg', 'dg.id', '=', 'r.diagnosa_id')
+            ->leftJoin('icd10s as i', 'i.id', '=', 'dg.icd10_id')
+            ->where('r.id', $rujukanId)->first(['r.tenant_id', 'i.kode_icd10']);
+        $kode = strtoupper(str_replace('.', '', trim((string) ($d->kode_icd10 ?? ''))));
+        $aktif = $kode !== '' && \DB::table('rujukan_auto_approve_icds')
+            ->where('tenant_id', (int) (($d->tenant_id ?? 0) ?: 1))->where('kode_icd10', $kode)->exists();
+        return $aktif
+            ? ['text' => '↩️ Batalkan auto-approve', 'callback_data' => 'rjk_autoundo:' . $rujukanId]
+            : ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId];
+    }
+
+    /** Keyboard lengkap notifikasi rujukan sesuai status sekarang. */
+    private function keyboardRujukan(int $rujukanId): array
+    {
+        $r = \DB::table('rujukans')->where('id', $rujukanId)->first(['approved', 'approved_at']);
+        $st = (int) ($r->approved ?? 0);
+        $jam = !empty($r->approved_at) ? ' ' . \Carbon\Carbon::parse($r->approved_at)->format('d/m H:i') : '';
+        return ['inline_keyboard' => [[
+            $st === 1 ? ['text' => '✅ APPROVED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId]
+                      : ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
+            $st === -1 ? ['text' => '❌ REJECTED' . $jam, 'callback_data' => 'rjk_done:' . $rujukanId]
+                       : ['text' => '❌ Reject', 'callback_data' => 'rjk_no:' . $rujukanId],
+            $this->tombolAutoApprove($rujukanId),
+        ]]];
     }
 
     /**
@@ -873,24 +906,22 @@ class TelegramController extends Controller
         $nama = trim((string) ($d->diagnosaICD ?: $d->diagnosa));
         $tenant = (int) ($d->tenant_id ?: 1);
 
-        if ($aksi === 'auto') {
-            $sudah = \DB::table('rujukan_auto_approve_icds')->where('tenant_id', $tenant)->where('kode_icd10', $kode)->exists();
-            if ($sudah) {
-                $this->tg->answerCallbackQuery($callbackId, "{$kodeTampil} sudah otomatis di-approve.", true);
-                return;
+        if ($aksi === 'autoundo') {
+            // ↩️ Batalkan auto-approve: hapus kode dari daftar. Status rujukan ini tidak diubah.
+            $n = \DB::table('rujukan_auto_approve_icds')->where('tenant_id', $tenant)->where('kode_icd10', $kode)->delete();
+            Log::info('RUJUKAN_AUTO_APPROVE_DIBATALKAN', ['kode' => $kode, 'rujukan_id' => $rujukanId, 'chat_id' => $chatId, 'hapus' => $n]);
+            $this->tg->answerCallbackQuery($callbackId, $n ? "Auto-approve {$kodeTampil} dibatalkan. Rujukan berikutnya dikirim ke Telegram lagi." : "{$kodeTampil} memang tidak ada di daftar auto-approve.", true);
+            if ($messageId > 0) {
+                $this->tg->editMessageReplyMarkup($chatId, $messageId, $this->keyboardRujukan($rujukanId));
             }
-            $this->tg->answerCallbackQuery($callbackId, 'Konfirmasi dulu ya');
-            $this->tg->sendMessage($chatId,
-                "⚡ *Auto-approve diagnosa ini?*\n\n"
-                . "*[{$kodeTampil}]* " . $this->mdx($nama) . "\n\n"
-                . "Rujukan berikutnya dengan kode ini akan langsung disetujui otomatis dan *tidak dikirim lagi ke Telegram*. "
-                . "Rujukan ini juga ikut di-approve.",
-                ['parse_mode' => 'Markdown', 'reply_markup' => ['inline_keyboard' => [[
-                    ['text' => '✅ Ya, auto-approve', 'callback_data' => "rjk_autook:{$rujukanId}:{$messageId}"],
-                    ['text' => '✖️ Batal', 'callback_data' => "rjk_autono:{$rujukanId}:{$messageId}"],
-                ]]]]
-            );
             return;
+        }
+
+        if ($aksi === 'auto') {
+            // Langsung jalan tanpa pesan konfirmasi (dr. Yoga 2026-12-27); salah tekan → tombol ↩️ Batalkan auto-approve.
+            $aksi = 'autook';
+            $origMsgId = $messageId;
+            $messageId = 0;
         }
 
         if ($aksi === 'autono') {
@@ -912,6 +943,9 @@ class TelegramController extends Controller
             $this->handleRujukanApprove($callbackId, $chatId, $origMsgId, 'ok', $rujukanId);
         } else {
             $this->tg->answerCallbackQuery($callbackId, "{$kodeTampil} ditambahkan ke auto-approve ✅");
+            if ($origMsgId > 0) {
+                $this->tg->editMessageReplyMarkup($chatId, $origMsgId, $this->keyboardRujukan($rujukanId));
+            }
         }
         if ($messageId > 0) {
             $this->tg->editMessageText($chatId, $messageId,
@@ -972,7 +1006,7 @@ class TelegramController extends Controller
             $this->tg->editMessageReplyMarkup($chatId, $messageId, ['inline_keyboard' => [[
                 ['text' => '✅ Approve', 'callback_data' => 'rjk_ok:' . $rujukanId],
                 ['text' => '❌ REJECTED ' . now()->format('d/m H:i'), 'callback_data' => 'rjk_done:' . $rujukanId],
-                ['text' => '⚡ Auto-approve', 'callback_data' => 'rjk_auto:' . $rujukanId],
+                $this->tombolAutoApprove($rujukanId),
             ]]]);
         }
 
@@ -1121,8 +1155,8 @@ class TelegramController extends Controller
             return;
         }
 
-        // ⚡ Auto-approve diagnosa (dr. Yoga 2026-12-24): rjk_auto → konfirmasi; rjk_autook/rjk_autono → jalankan/batal.
-        if (preg_match('/^rjk_(auto|autook|autono):(\d+)(?::(\d+))?$/', $data, $m)) {
+        // ⚡ Auto-approve diagnosa: rjk_auto → langsung aktif (2026-12-27, tanpa konfirmasi); rjk_autoundo → batalkan. rjk_autook/autono = pesan konfirmasi lama.
+        if (preg_match('/^rjk_(auto|autook|autono|autoundo):(\d+)(?::(\d+))?$/', $data, $m)) {
             $this->handleRujukanAutoApprove($callbackId, $chatId, (int) ($cbq['message']['message_id'] ?? 0), $m[1], (int) $m[2], (int) ($m[3] ?? 0));
             return;
         }
