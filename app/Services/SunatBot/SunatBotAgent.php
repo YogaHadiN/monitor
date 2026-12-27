@@ -2260,6 +2260,8 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             }
         }
 
+        $this->isiBbTbDariPesanCustomer($session, 'booking_berat_badan_anak', 'booking_tinggi_badan_anak', $saved);
+
         // AUTO-DERIVE postur_tubuh dari BMI kalau BB+tinggi keduanya
         // ada. Per instruksi dr. Yoga 2026-09-06.
         $currentPostur = trim((string) ($session->getData('postur_tubuh') ?? ''));
@@ -2814,6 +2816,11 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             $saved[] = 'jumlah_anak';
         }
 
+        // auto-improve 2026-12-28 (review 2026-12-27, …0763 "Bb 30 Tb 122"): LLM tidak pass BB/TB →
+        // postur kosong, bot bilang "langsung kirim harga" tapi quote baru keluar setelah customer
+        // membalas lagi. Fallback: baca BB+TB dari pesan customer terbaru.
+        $this->isiBbTbDariPesanCustomer($session, 'berat_badan_anak', 'tinggi_badan_anak', $saved);
+
         // AUTO-DERIVE postur_tubuh dari BMI kalau BB+tinggi keduanya
         // ada tapi postur belum ter-set. Per instruksi dr. Yoga
         // 2026-09-06 (kasus 62811942294): customer volunteer BB+tinggi
@@ -2971,7 +2978,53 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      * Kasus 6281289632301 (2026-08-27): agent langsung set
      * indikasi_khitan/postur/riwayat="tidak ada"/"normal" tanpa
      * customer pernah menyebutkan → langsung send_harga_quote.
+     *
+     * (Docblock ini milik customerMentionedSafetyField di bawah.)
      */
+    /**
+     * Isi BB (kg) + TB (cm) dari 6 pesan customer terbaru bila postur belum ada dan LLM tidak
+     * mengoper angkanya. Hanya kalau KEDUANYA tertulis eksplisit ("bb 30 tb 122",
+     * "berat 25kg tinggi 118cm") dan masuk akal; selain itu tidak melakukan apa-apa.
+     */
+    private function isiBbTbDariPesanCustomer(BotSession $session, string $kunciBb, string $kunciTb, array &$saved): void
+    {
+        try {
+            if (trim((string) ($session->getData('postur_tubuh') ?? '')) !== '') return;
+            $bbAda = is_numeric($session->getData($kunciBb)) && (float) $session->getData($kunciBb) > 0;
+            $tbAda = is_numeric($session->getData($kunciTb)) && (float) $session->getData($kunciTb) > 0;
+            if ($bbAda && $tbAda) return;
+            $pesan = \App\Models\Message::where('no_telp', (string) $session->no_telp)
+                ->where('chat_sunat', 1)->where('sending', 0)
+                ->orderBy('id', 'desc')->limit(6)->pluck('message');
+            foreach ($pesan as $teks) {
+                [$bb, $tb] = self::parseBbTb((string) $teks);
+                if ($bb === null || $tb === null) continue;
+                if (!$bbAda) { $session->setData($kunciBb, $bb); $saved[] = $kunciBb; }
+                if (!$tbAda) { $session->setData($kunciTb, $tb); $saved[] = $kunciTb; }
+                Log::info('SUNAT_BOT_AGENT_BB_TB_DARI_PESAN', ['phone' => (string) $session->no_telp, 'bb' => $bb, 'tb' => $tb]);
+                return;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SUNAT_BOT_AGENT_BB_TB_DARI_PESAN_GAGAL', ['err' => $e->getMessage()]);
+        }
+    }
+
+    /** @return array{0:?float,1:?float} [bb_kg, tb_cm] — null bila tidak eksplisit/tidak masuk akal. */
+    public static function parseBbTb(string $teks): array
+    {
+        $t = mb_strtolower($teks);
+        $bb = $tb = null;
+        if (preg_match('/\b(?:bb|berat(?:\s*badan)?|brt)\s*[:=]?\s*(\d{1,3}(?:[.,]\d)?)\s*(?:kg|kilo)?\b/u', $t, $m)) {
+            $bb = (float) str_replace(',', '.', $m[1]);
+        }
+        if (preg_match('/\b(?:tb|tinggi(?:\s*badan)?|tgi)\s*[:=]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:cm|m)?\b/u', $t, $m)) {
+            $tb = (float) str_replace(',', '.', $m[1]);
+            if ($tb > 0 && $tb < 3) $tb = $tb * 100; // "1,22 m"
+        }
+        if ($bb === null || $tb === null || $bb < 3 || $bb > 200 || $tb < 45 || $tb > 220) return [null, null];
+        return [$bb, $tb];
+    }
+
     private function customerMentionedSafetyField(string $field, string $noTelp, string $nilai = ''): bool
     {
         // Keyword whitelist per field (direct customer mention).
