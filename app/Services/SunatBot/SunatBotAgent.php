@@ -746,6 +746,7 @@ class SunatBotAgent
         $replies = $this->buangTanyaNamaSetelahIntroRona($session, $replies);
         $replies = $this->buangSapaanSetelahIntroDalamBatch($session, $replies);
         $replies = $this->buangAlamatDobelDalamBatch($session, $replies);
+        $replies = $this->buangMintaFotoKonsulDobel($session, $replies);
         $replies = $this->satuPertanyaanSkrining($session, $replies);
         // auto-improve 2026-12-18 (review 2026-12-17): marker internal bocor, metode dikirim ulang,
         // sapaan "Halo kak" di tengah obrolan.
@@ -4902,6 +4903,38 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     }
 
     /**
+     * auto-improve 2026-12-29 (review 2026-12-28, …7176): request_konsul_dokter sudah emit bubble
+     * "Boleh dibantu kirim foto area yg dikeluhkan kak? 🙏 … konsulkan ke dokter …", lalu LLM menulis
+     * lagi "Boleh dibantu kirim foto area yang dikeluhkan kak?" + "🙏 Kami akan konsulkan ke dokter kami
+     * dulu." (3 bubble, isi sama). Dalam batch yang memuat template itu, bubble teks pendek yg hanya
+     * mengulang minta foto / konsul dokter dibuang.
+     */
+    private function buangMintaFotoKonsulDobel(BotSession $session, array $replies): array
+    {
+        $tpl = null;
+        foreach ($replies as $i => $b) {
+            if (empty($b['media']) && mb_stripos((string) ($b['text'] ?? ''), 'kirim foto area yg dikeluhkan') !== false) { $tpl = $i; break; }
+        }
+        if ($tpl === null) return $replies;
+        $sisa = [];
+        $dibuang = 0;
+        foreach ($replies as $i => $b) {
+            $t = mb_strtolower(trim((string) ($b['text'] ?? '')));
+            if ($i !== $tpl && empty($b['media']) && $t !== '' && mb_strlen($t) <= 200
+                && !preg_match('/rp\s?\d/u', $t)
+                && preg_match('/(kirim(kan|in)?|share|upload)\s+(foto|gambar)|foto (area|bagian)|konsul(kan|tasikan)?\s+(dulu\s+)?ke dokter/u', $t)) {
+                $dibuang++;
+                continue;
+            }
+            $sisa[] = $b;
+        }
+        if ($dibuang > 0) {
+            Log::info('SUNAT_BOT_AGENT_DROP_MINTA_FOTO_DOBEL', ['phone' => $session->no_telp, 'dibuang' => $dibuang]);
+        }
+        return $sisa === [] ? $replies : $sisa;
+    }
+
+    /**
      * Review chat 2026-12-13 (…4928): "Dpt apa saja dan lokasi dimana" → template lokasi (alamat +
      * maps) lalu agent menulis alamat + link maps LAGI di balasan yang sama (8 bubble). Dalam satu
      * batch alamat klinik & link maps cukup sekali — bubble teks berikutnya yang hanya mengulang dibuang.
@@ -5287,7 +5320,18 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
     {
         $m = mb_strtolower(trim($pesan));
         if ($m === '') return false;
+        if ($this->mintaInfoPolos($m)) return true;
         return (bool) preg_match('/info(rmasi)?(nya)?\s+(yang\s+|yg\s+)?(se)?lengkap|more info|^\W*(tentang\s+|info\s+)?semua(nya)?(\s+(kak|ka|kk|aja|saja|ya|dong|nya))*\W*$/u', $m);
+    }
+
+    /**
+     * auto-improve 2026-12-29 (review 2026-12-28, …5645): sesudah intro, customer menulis "iya minta
+     * info nya" → tidak dikenali sbg minta info lengkap, sapaan diganti "Baik kak, terima kasih
+     * infonya 🙏" dan info tidak pernah dikirim (customer pergi). Kenali "minta/mau info(nya)" polos.
+     */
+    private function mintaInfoPolos(string $m): bool
+    {
+        return (bool) preg_match('/^\W*((iya|iyaa|ya|yaa|iyah|boleh|ok|oke|okey|siap)\W+)?(minta|mau|boleh|bisa|tolong|pengen|pingin|ingin)\s+(di)?info(rmasi)?(in)?\s*(nya|ny)?(\s+(kak|ka|kk|kakak|min|mimin|dong|donk|aja|saja|ya|yaa|lagi|lengkap(nya)?|selengkapnya|sunat(nya)?|khitan(nya)?))*\W*$/u', $m);
     }
 
     /** auto-improve 2026-12-23: ringkasan info SunatBoy (fakta sama dgn template metode/paket/lokasi/harga). */
