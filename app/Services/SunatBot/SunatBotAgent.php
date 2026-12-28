@@ -1135,7 +1135,7 @@ Optional (JANGAN tanya proaktif, save kalau customer volunteer):
 
 🚫 **DILARANG tanya berat badan / tinggi badan** — cukup postur_tubuh (gemuk/tidak). Kalau customer volunteer BB, boleh save (schema masih terima), tapi jangan pernah minta.
 
-🆕 **BB + TINGGI volunteer sekaligus** ("BB 26 tinggi 118"): call `save_harga_data(berat_badan_anak=.., tinggi_badan_anak=..)`. Backend auto-derive postur via BMI, JANGAN tanya postur. BB saja TANPA tinggi → JANGAN infer, tetap tanya postur eksplisit.
+🆕 **BB + TINGGI volunteer sekaligus** ("BB 26 tinggi 118"): call `save_harga_data(berat_badan_anak=.., tinggi_badan_anak=..)`. Backend auto-derive postur dari tabel antropometri anak (IMT menurut umur, WHO/Permenkes 2/2020) — hasilnya ada di tool result ("status gizi …"). JANGAN tanya postur, JANGAN menilai sendiri ("biasanya normal"); kalau mau menyebut, pakai status dari tool result apa adanya (mis. "berdasarkan BB dan TB-nya, termasuk gizi lebih/gemuk kak, jadi tarifnya …"). Usia diperlukan untuk hitungan anak — kalau usia belum diketahui, backend memakai IMT dewasa. BB saja TANPA tinggi → JANGAN infer, tetap tanya postur eksplisit.
 
 📸 **VISION foto anak**: Bisa lihat foto. Kalau full/half-body jelas → set postur sendiri (kurus/normal → "tidak gemuk"; gemuk jelas → "gemuk" + perlu_review_dokter=true). Foto tidak jelas → tetap tanya. Foto TIDAK cukup utk field lain (usia/indikasi/riwayat).
 
@@ -2271,26 +2271,25 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $bbSaved       = $session->getData('booking_berat_badan_anak');
         $tbSaved       = $session->getData('booking_tinggi_badan_anak');
         if (
-            $currentPostur === ''
+            ($currentPostur === '' || $session->getData('postur_tubuh_source') === 'bmi_derived')
             && is_numeric($bbSaved) && (float) $bbSaved > 0
             && is_numeric($tbSaved) && (float) $tbSaved > 0
         ) {
-            $tbNum   = (float) $tbSaved;
-            $tinggiM = $tbNum > 3 ? ($tbNum / 100.0) : $tbNum;
-            if ($tinggiM > 0) {
-                $bmi = ((float) $bbSaved) / ($tinggiM * $tinggiM);
-                $derivedPostur = $bmi >= 25 ? 'gemuk' : 'normal';
-                $session->setData('postur_tubuh', $derivedPostur);
+            // dr. Yoga 2026-12-28: bandingkan ke tabel antropometri anak (IMT/U WHO, Permenkes 2/2020),
+            // bukan IMT dewasa ≥25 (BB 30 / TB 122 usia 7 th sebelumnya dibilang "normal", padahal obesitas).
+            $usiaBln = $session->getData('booking_usia_total_bulan');
+            $gizi = StatusGizi::hitung((float) $bbSaved, (float) $tbSaved, is_numeric($usiaBln) ? (int) $usiaBln : null);
+            if ($gizi !== null) {
+                $session->setData('postur_tubuh', $gizi['postur']);
                 $session->setData('postur_tubuh_source', 'bmi_derived');
-                $saved[] = 'postur_tubuh (auto BMI)';
+                $session->setData('status_gizi', $gizi['status']);
+                $saved[] = 'postur_tubuh (auto ' . $gizi['metode'] . ': status gizi ' . $gizi['status']
+                    . ($gizi['z'] !== null ? ', z-score ' . $gizi['z'] : '') . ', IMT ' . $gizi['imt']
+                    . ' → tarif ' . ($gizi['postur'] === 'gemuk' ? 'postur gemuk' : 'normal') . ')';
                 Log::info('SUNAT_BOT_AGENT_POSTUR_AUTO_BMI', [
-                    'phone'    => (string) $session->no_telp,
-                    'flow'     => 'booking',
-                    'bb_kg'    => (float) $bbSaved,
-                    'tinggi_cm'=> $tbNum > 3 ? $tbNum : $tbNum * 100,
-                    'bmi'      => round($bmi, 1),
-                    'derived'  => $derivedPostur,
-                ]);
+                    'phone' => (string) $session->no_telp, 'flow' => 'booking',
+                    'bb_kg' => (float) $bbSaved, 'tb' => (float) $tbSaved, 'usia_bulan' => $usiaBln,
+                ] + $gizi);
             }
         }
 
@@ -2834,27 +2833,25 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $bbSaved       = $session->getData('berat_badan_anak');
         $tbSaved       = $session->getData('tinggi_badan_anak');
         if (
-            $currentPostur === ''
+            ($currentPostur === '' || $session->getData('postur_tubuh_source') === 'bmi_derived')
             && is_numeric($bbSaved) && (float) $bbSaved > 0
             && is_numeric($tbSaved) && (float) $tbSaved > 0
         ) {
-            $tbNum = (float) $tbSaved;
-            // Tinggi > 3 dianggap cm, else meter (customer bisa saja
-            // tulis "1.18" atau "118").
-            $tinggiM = $tbNum > 3 ? ($tbNum / 100.0) : $tbNum;
-            if ($tinggiM > 0) {
-                $bmi = ((float) $bbSaved) / ($tinggiM * $tinggiM);
-                $derivedPostur = $bmi >= 25 ? 'gemuk' : 'normal';
-                $session->setData('postur_tubuh', $derivedPostur);
+            // dr. Yoga 2026-12-28: bandingkan ke tabel antropometri anak (IMT/U WHO, Permenkes 2/2020),
+            // bukan IMT dewasa ≥25 (BB 30 / TB 122 usia 7 th sebelumnya dibilang "normal", padahal obesitas).
+            $usiaBln = $session->getData('usia_total_bulan');
+            $gizi = StatusGizi::hitung((float) $bbSaved, (float) $tbSaved, is_numeric($usiaBln) ? (int) $usiaBln : null);
+            if ($gizi !== null) {
+                $session->setData('postur_tubuh', $gizi['postur']);
                 $session->setData('postur_tubuh_source', 'bmi_derived');
-                $saved[] = 'postur_tubuh (auto BMI)';
+                $session->setData('status_gizi', $gizi['status']);
+                $saved[] = 'postur_tubuh (auto ' . $gizi['metode'] . ': status gizi ' . $gizi['status']
+                    . ($gizi['z'] !== null ? ', z-score ' . $gizi['z'] : '') . ', IMT ' . $gizi['imt']
+                    . ' → tarif ' . ($gizi['postur'] === 'gemuk' ? 'postur gemuk' : 'normal') . ')';
                 Log::info('SUNAT_BOT_AGENT_POSTUR_AUTO_BMI', [
-                    'phone'    => (string) $session->no_telp,
-                    'bb_kg'    => (float) $bbSaved,
-                    'tinggi_cm'=> $tbNum > 3 ? $tbNum : $tbNum * 100,
-                    'bmi'      => round($bmi, 1),
-                    'derived'  => $derivedPostur,
-                ]);
+                    'phone' => (string) $session->no_telp, 'flow' => 'harga',
+                    'bb_kg' => (float) $bbSaved, 'tb' => (float) $tbSaved, 'usia_bulan' => $usiaBln,
+                ] + $gizi);
             }
         }
 
