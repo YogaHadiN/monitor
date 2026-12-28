@@ -762,6 +762,8 @@ class SunatBotAgent
         $replies = $this->koreksiNamaHari($replies);
         // dr. Yoga 2026-12-28: customer mengucap salam → balasan dibuka "Waalaikumsalam".
         $replies = $this->jawabSalam($replies, (string) $userMessage);
+        // dr. Yoga 2026-12-28 ("sunatboy dan safubot beda brand"): pertanyaan apakah SunatBoy sama dgn brand lain wajib dijawab.
+        $replies = $this->jawabBedaBrand($replies, (string) $userMessage);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -5157,6 +5159,29 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      * dibuka "Waalaikumsalam kak 🙏". Sapaan "Halo kak 🙏" di awal diganti; selain itu ditambahkan
      * di depan. Tidak dobel bila balasan sudah menjawab salam.
      */
+    /**
+     * Customer menanyakan apakah SunatBoy sama/satu nama/cabang dgn brand sunat lain
+     * (kasus 2026-12-25: "sunatboy satu nama bukan sama sunat safubot brave" → bot hanya kirim harga).
+     * Kalau balasan belum menjawab, sisipkan jawaban fakta di bubble pertama.
+     */
+    private function jawabBedaBrand(array $replies, string $userMessage): array
+    {
+        $u = mb_strtolower($userMessage);
+        if (!str_contains($u, 'sunat') && !str_contains($u, 'khitan')) return $replies;
+        $tanyaSama = preg_match('/(satu nama|1 nama|sama (dengan|dgn|kaya|kayak|sama|ga|gak|nggak|engga)|bukan sama|sama ga|sama gak|cabang|afiliasi|bagian dari|satu (group|grup|manajemen|owner|pemilik)|beda (dengan|dgn|sama)|yang sama|yg sama|bukan yang|bukan yg)/u', $u);
+        if (!$tanyaSama) return $replies;
+        // harus menyebut brand lain selain sunatboy (mis. "sunat safubot", "rumah sunat X", "sunatboy vs ...")
+        $lain = preg_replace('/sunat\s*boy|sunatboy|jati elok|klinik jati/u', ' ', $u);
+        if (!preg_match('/(sunat|khitan)\s+[a-z]{3,}|rumah sunat|[a-z]{4,}\s*(sunat|khitan|bot|boy|center)/u', $lain)) return $replies;
+        foreach ($replies as $b) {
+            if (preg_match('/berafiliasi|bukan cabang|tidak ada hubungan|brand (yang )?berbeda|beda brand/iu', (string) ($b['text'] ?? ''))) return $replies;
+        }
+        Log::info('SUNAT_BOT_AGENT_JAWAB_BEDA_BRAND');
+        array_unshift($replies, ['text' => 'Bukan kak, SunatBoy tidak berafiliasi dengan brand sunat lain. SunatBoy adalah layanan sunat Klinik Jati Elok 🙏']);
+        // buang konfirmasi generik yg menyiratkan "iya sama"
+        return array_values(array_filter($replies, fn ($b) => !preg_match('/^\s*iya kak, sunatboy adalah layanan sunat di klinik jati elok/iu', (string) ($b['text'] ?? ''))));
+    }
+
     private function jawabSalam(array $replies, string $userMessage): array
     {
         if ($replies === []) return $replies;
