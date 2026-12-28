@@ -765,6 +765,16 @@ class SunatBotAgent
         $replies = $this->jawabSalam($replies, (string) $userMessage);
         // dr. Yoga 2026-12-28 ("sunatboy dan safubot beda brand"): pertanyaan apakah SunatBoy sama dgn brand lain wajib dijawab.
         $replies = $this->jawabBedaBrand($replies, (string) $userMessage);
+        // dr. Yoga 2026-12-29: teks iklan "Bisakah saya mendapatkan info selengkapnya tentang ini?" → selalu ringkasan dulu, tanya domisili di akhir.
+        if (!$escalate) $replies = $this->iklanSelaluRingkasan($session, $replies, (string) $userMessage);
+        // dr. Yoga 2026-12-29: customer minta konsultasi langsung dengan dokter → handoff ke manusia (link WA dikirim ke dr. Yoga di notifikasi handoff).
+        if (!$escalate && $this->mintaKonsulLangsung((string) $userMessage)) {
+            $session->setData('_handoff_reason', 'customer minta konsultasi langsung dengan dokter');
+            $session->save();
+            $escalate = true;
+            $replies = [['text' => 'Baik kak 🙏 untuk konsultasi langsung dengan dokter, saya sambungkan ke admin kami ya. Nanti admin yang menghubungi kakak.', 'media' => null]];
+            Log::info('SUNAT_BOT_AGENT_HANDOFF_KONSUL_LANGSUNG', ['phone' => $session->no_telp]);
+        }
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -1043,6 +1053,7 @@ Di turn pertama conversation baru, cek DULU apakah customer sudah sebutkan konte
 → JANGAN langsung nanya nama+domisili. Tanya keperluan dulu.
 → Contoh reply (1 bubble saja): "Halo kak 🙏 ada yang bisa dibantu soal sunat/khitan?" — JANGAN tanya usia dulu.
 → Kalau customer mengucap salam ("assalamualaikum"), buka dengan "Waalaikumsalam kak 🙏 …" (bukan "Halo kak").
+→ Customer minta KONSULTASI LANGSUNG dengan dokter (tatap muka / telepon / minta nomor dokter / "periksa dulu ke dokter") → WAJIB `handoff_to_admin(reason="customer minta konsultasi langsung dengan dokter")`. JANGAN mengarang biaya atau aturan konsultasi (dr. Yoga 2026-12-29).
 → Wait for customer's next message to reveal intent. Baru ambil lead di turn berikutnya kalau intent = sunat.
 
 **Case B — Konteks sunat JELAS di pesan pertama** (mis. "mau nanya sunat", "berapa biaya sunat", "kapan sunat buka", "PL apa", "sirkumsisi", dsb.):
@@ -5197,6 +5208,29 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      * (kasus 2026-12-25: "sunatboy satu nama bukan sama sunat safubot brave" → bot hanya kirim harga).
      * Kalau balasan belum menjawab, sisipkan jawaban fakta di bubble pertama.
      */
+    /** Customer minta konsultasi/ketemu/bicara langsung dengan dokter, atau minta nomor dokter. */
+    private function mintaKonsulLangsung(string $pesan): bool
+    {
+        $m = mb_strtolower($pesan);
+        // cerita konsultasi yang SUDAH terjadi ("sudah konsul ke dokter RS") bukan permintaan
+        $m = preg_replace('/(sudah|udah|sdh|pernah|prnh)\s+(di\s*)?(konsul(tasi)?|periksa|priksa|cek)\s+(ke|dengan|dgn|sama|sm)\s+dok(ter)?\s*\w*/u', ' ', $m);
+        return (bool) preg_match('/(konsul(tasi)?|periksa|priksa|cek)\s+(langsung\s+|tatap muka\s+|dulu\s+|dl\s+)?(ke|dengan|dgn|sama|sm)\s+(pak\s+|bu\s+)?dok(ter|ternya)?|konsul(tasi)?\s+langsung|ketemu\s+(langsung\s+)?(sama\s+|dengan\s+|dgn\s+)?dok(ter)?|bicara\s+(langsung\s+)?(dengan|dgn|sama|sm)\s+dok(ter)?|(no(mor|mer)?|wa|kontak|hp)\s+(pribadi\s+)?(pak\s+)?dok(ter)?|telp(on)?\s+(ke\s+)?dok(ter)?/u', $m);
+    }
+
+    /**
+     * Teks bawaan iklan Meta ("Halo! Bisakah saya mendapatkan info selengkapnya tentang ini?"):
+     * selalu kirim ringkasan info + harga, lalu tanya domisili di akhir (bukan intro nama+domisili).
+     */
+    private function iklanSelaluRingkasan(BotSession $session, array $replies, string $pesan): array
+    {
+        if (!preg_match('/mendapatkan info(rmasi)? selengkapnya tentang ini/iu', $pesan)) return $replies;
+        $out = array_values(array_filter($this->ringkasanInfoLengkap($session), fn ($b) => !preg_match('/^Boleh infokan usia/u', (string) $b['text'])));
+        $domisiliAda = trim((string) $session->getData('domisili')) !== '';
+        $out[] = ['text' => $domisiliAda ? 'Boleh infokan usia anaknya kak? 🙏' : 'Kalau boleh tahu, kakak domisili di mana? 🙏', 'media' => null];
+        Log::info('SUNAT_BOT_AGENT_IKLAN_RINGKASAN', ['phone' => $session->no_telp]);
+        return $out;
+    }
+
     private function jawabBedaBrand(array $replies, string $userMessage): array
     {
         $u = mb_strtolower($userMessage);

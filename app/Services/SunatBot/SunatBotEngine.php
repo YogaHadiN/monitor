@@ -2233,6 +2233,8 @@ class SunatBotEngine
             $lines[] = '';
             $lines[] = '👨‍⚕️ Mohon di-follow up manual. Customer sudah dikasih tahu admin akan hubungi.';
             $lines[] = 'Chat: https://www.kezia.id/chat_sunats/' . $session->no_telp;
+            // dr. Yoga 2026-12-29: sertakan link WA pasien supaya bisa langsung dihubungi.
+            $lines[] = 'WA pasien: https://wa.me/' . preg_replace('/\D+/', '', (string) $session->no_telp);
 
             $msg = implode("\n", $lines);
 
