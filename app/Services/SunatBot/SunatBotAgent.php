@@ -760,6 +760,8 @@ class SunatBotAgent
         // auto-improve 2026-12-16 (kasus …7808): konfirmasi booking menulis "Kamis, 22 Desember 2026"
         // padahal Selasa → customer bingung. Nama hari dihitung ulang dari tanggalnya.
         $replies = $this->koreksiNamaHari($replies);
+        // dr. Yoga 2026-12-28: customer mengucap salam → balasan dibuka "Waalaikumsalam".
+        $replies = $this->jawabSalam($replies, (string) $userMessage);
 
         // Persist history (system + tool roles di-strip; cuma user +
         // assistant final yang relevan untuk konteks turn berikutnya).
@@ -1037,6 +1039,7 @@ Di turn pertama conversation baru, cek DULU apakah customer sudah sebutkan konte
 **Case A — Greeting KOSONG tanpa konteks** (mis. "halo", "hai", "assalamualaikum", "selamat pagi", "kak"):
 → JANGAN langsung nanya nama+domisili. Tanya keperluan dulu.
 → Contoh reply (1 bubble saja): "Halo kak 🙏 ada yang bisa dibantu soal sunat/khitan?" — JANGAN tanya usia dulu.
+→ Kalau customer mengucap salam ("assalamualaikum"), buka dengan "Waalaikumsalam kak 🙏 …" (bukan "Halo kak").
 → Wait for customer's next message to reveal intent. Baru ambil lead di turn berikutnya kalau intent = sunat.
 
 **Case B — Konteks sunat JELAS di pesan pertama** (mis. "mau nanya sunat", "berapa biaya sunat", "kapan sunat buka", "PL apa", "sirkumsisi", dsb.):
@@ -5151,6 +5154,33 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
      * bot/admin sunat sudah membalas (selain sapaan & template redirect), sapaan itu dibuang; kalau
      * itu satu-satunya bubble, diganti kalimat penutup netral.
      */
+    /**
+     * dr. Yoga 2026-12-28 ("kalau assalamualaikum jawab waalaikum salam"): bila pesan customer
+     * mengandung salam (assalamualaikum / asalamualaikum / aslm / ass wr wb …), bubble teks pertama
+     * dibuka "Waalaikumsalam kak 🙏". Sapaan "Halo kak 🙏" di awal diganti; selain itu ditambahkan
+     * di depan. Tidak dobel bila balasan sudah menjawab salam.
+     */
+    private function jawabSalam(array $replies, string $userMessage): array
+    {
+        if ($replies === []) return $replies;
+        $u = mb_strtolower($userMessage);
+        if (!preg_match('/(a?ss?alamu?\s*[\x{2019}\x27]?\s*a?l(ai|ei)?ku?m|\baslm\b|assalam|asalam|\bass\.?\s*wr)/u', $u)) return $replies;
+        foreach ($replies as $b) {
+            if (preg_match('/wa\s*[\x{2019}\x27]?\s*alaiku?m/iu', (string) ($b['text'] ?? ''))) return $replies;
+        }
+        foreach ($replies as $i => $b) {
+            $t = (string) ($b['text'] ?? '');
+            if (!empty($b['media']) || trim($t) === '') continue;
+            $baru = preg_replace('/^\s*(halo|hai|hallo|hi)(\s+(lagi\s+)?(kak|bun|bunda|pak|bu|ayah))?\s*(🙏)?[\s,!.]*/iu', '', $t, 1, $n);
+            $replies[$i]['text'] = $n
+                ? 'Waalaikumsalam kak 🙏 ' . ltrim($baru)
+                : "Waalaikumsalam kak 🙏\n\n" . ltrim($t);
+            Log::info('SUNAT_BOT_AGENT_JAWAB_SALAM', ['ganti_sapaan' => (bool) $n]);
+            break;
+        }
+        return $replies;
+    }
+
     private function gantiSapaanTengahObrolan(BotSession $session, array $replies): array
     {
         if ($replies === []) return $replies;
