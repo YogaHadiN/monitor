@@ -761,6 +761,9 @@ class SunatBotAgent
         // auto-improve 2026-12-16 (kasus …7808): konfirmasi booking menulis "Kamis, 22 Desember 2026"
         // padahal Selasa → customer bingung. Nama hari dihitung ulang dari tanggalnya.
         $replies = $this->koreksiNamaHari($replies);
+        // auto-improve 2026-12-30 (review 2026-12-29, …1681): customer menutup ("baik terima kasih, nanti
+        // diinfokan lagi") tapi daftar jam + "Mau pilih jam yang mana?" dikirim ulang ke-3 kalinya.
+        if (!$escalate) $replies = $this->penutupTanpaTawarJamLagi($session, $replies, (string) $userMessage);
         // dr. Yoga 2026-12-28: customer mengucap salam → balasan dibuka "Waalaikumsalam".
         $replies = $this->jawabSalam($replies, (string) $userMessage);
         // dr. Yoga 2026-12-28 ("sunatboy dan safubot beda brand"): pertanyaan apakah SunatBoy sama dgn brand lain wajib dijawab.
@@ -4740,6 +4743,15 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         $maxIdDobel = 0;
         foreach ($replies as $b) {
             $n = $norm($b['text'] ?? '');
+            // auto-improve 2026-12-30 (review 2026-12-29, …8877): 2 pesan customer beruntun → 2 turn
+            // 4 detik terpisah; turn 1 "Siap kak, … Boleh infokan usia anaknya kak?", turn 2 kirim lagi
+            // bubble "Boleh infokan usia anaknya kak?". Pertanyaan yg sama persis dgn AKHIR bubble yg
+            // sudah terkirim juga dianggap dobel.
+            if (empty($b['media']) && $n !== '' && !isset($terkirim[$n]) && str_ends_with($n, '?') && mb_strlen($n) >= 15) {
+                foreach ($terkirim as $tk => $tid) {
+                    if ($tk !== $n && str_ends_with($tk, ' ' . $n)) { $terkirim[$n] = $tid; break; }
+                }
+            }
             if (empty($b['media']) && $n !== '' && isset($terkirim[$n])) {
                 $dibuang[] = $n;
                 $maxIdDobel = max($maxIdDobel, $terkirim[$n]);
@@ -4803,6 +4815,32 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'text'  => "Daftar harganya sudah saya kirim di atas ya kak 🙏 Anak *Rp 2.500.000*, dewasa/postur gemuk *Rp 3.500.000*{$promo}. Kalau boleh tahu usia dan postur anaknya bagaimana kak? Biar saya hitungkan pastinya 🙏",
             'media' => null,
         ]], false];
+    }
+
+    /**
+     * Customer menutup / menunda ("baik terima kasih, nanti diinfokan lagi", "nanti saya kabari") tanpa
+     * pertanyaan/jam baru, tapi balasan menawarkan ulang daftar jam → ganti 1 bubble penutup.
+     */
+    private function penutupTanpaTawarJamLagi(BotSession $session, array $replies, string $msg): array
+    {
+        if ($replies === []) return $replies;
+        $m = mb_strtolower(trim($msg));
+        if ($m === '' || str_contains($m, '?') || preg_match('/\d/u', $m)) return $replies;
+        $terimaKasih = (bool) preg_match('/terima ?kasih|makasi|mksh|trims|thank|thx|\btq\b/u', $m);
+        $tunda = (bool) preg_match('/\bnanti\b[^.]*\b(di)?(info|kabar|kabari|kabarin|kabarkan|infokan|infoin|hubungi|konfirmasi)|\b(dikabari|dikabarin|diinfokan)\b|pikir|diskusi|tanya (suami|istri|ayah|bapak|ibu)/u', $m);
+        if (!$terimaKasih && !$tunda) return $replies;
+        if (preg_match('/\b(jam|pukul|tanggal|tgl|besok|lusa|booking|daftar|jadi)\b/u', $m) && !$tunda) return $replies;
+        $tawarJam = false;
+        foreach ($replies as $b) {
+            $t = (string) ($b['text'] ?? '');
+            if (preg_match('/pilih jam|jam (yang|yg) mana/iu', $t) || preg_match_all('/\b\d{2}[:.]\d{2}\b/u', $t) >= 3) { $tawarJam = true; break; }
+        }
+        if (!$tawarJam) return $replies;
+        Log::info('SUNAT_BOT_AGENT_PENUTUP_TANPA_TAWAR_JAM', ['phone' => $session->no_telp]);
+        $teks = $terimaKasih
+            ? 'Sama-sama kak 🙏 Kalau sudah menentukan jamnya, kabari kami ya.'
+            : 'Baik kak 🙏 Kalau sudah menentukan jamnya, kabari kami ya.';
+        return [['text' => $teks, 'media' => null]];
     }
 
     /** Pesan customer hanya ack/terima kasih/emoji (tanpa pertanyaan atau info baru). */
