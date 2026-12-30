@@ -321,11 +321,21 @@ class SunatBotAgent
                     }
                 }
 
+                // auto-improve 2026-12-31 (review 2026-12-30, …8044): foto sudah diterima & di-forward ke
+                // dokter (admin pun sudah membalas), customer menambah cerita → agent memanggil
+                // request_konsul_dokter lagi → bot minta foto ULANG. Foto sudah ada → jangan minta lagi.
+                if ($toolName === 'request_konsul_dokter'
+                    && trim((string) $session->getData('konsul_dokter_photo_url', '')) !== '') {
+                    Log::info('SUNAT_BOT_AGENT_BLOCK_KONSUL_ULANG', ['phone' => $session->no_telp]);
+                    $toolResult = ['ok' => false, 'error' => 'Foto area yang dikeluhkan SUDAH diterima dan sudah diteruskan ke dokter kami. JANGAN minta foto lagi dan JANGAN panggil request_konsul_dokter lagi. Kalau customer menambah info kondisi / minta keputusan medis → handoff_to_admin(reason="tambahan info konsul dokter: ...") dgn text KOSONG; selain itu jawab hanya yang ditanya.'];
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
+                    continue;
+                }
                 // dr. Yoga 2026-12-09: alamat+maps (4 bubble) hanya kalau customer tanya lokasi
                 // (kasus …8808 dikirimi alamat tanpa diminta).
                 if ($toolName === 'get_intent_response'
                     && trim((string) ($args['slug'] ?? '')) === 'pertanyaan_lokasi'
-                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya|\bmn\b|daerah mana|sebelah mana|(tangerang|tangsel|parung|legok|pagedangan)\s*(mana|mn)\b|daerah\s+\S+\s+(ada|buka)\b|\b(ada|buka)\s+(cabang|daerah)\b|\bdi\s+\S+\s+ada\s*(ga|gak|nggak|ngga|enggak|engga|tidak|ndak|ngak)\b/u', mb_strtolower((string) $this->currentUserMessage))) {
+                    && !preg_match('/lokasi|alamat|maps|map\b|dimana|di mana|dmn|cabang|share ?loc|sharelok|tempat(nya)?|arah|rute|patokan|deket mana|dekat mana|ke sana|kesana|alamatnya|\bmn\b|\bmna\b|dmna|dimna|daerah mana|sebelah mana|(tangerang|tangsel|parung|legok|pagedangan)\s*(mana|mn)\b|daerah\s+\S+\s+(ada|buka)\b|\b(ada|buka)\s+(cabang|daerah)\b|\bdi\s+\S+\s+ada\s*(ga|gak|nggak|ngga|enggak|engga|tidak|ndak|ngak)\b/u', mb_strtolower((string) $this->currentUserMessage))) {
                     Log::info('SUNAT_BOT_AGENT_BLOCK_UNASKED_LOKASI', ['phone' => $session->no_telp]);
                     $toolResult = ['ok' => false, 'error' => 'Customer TIDAK menanyakan lokasi/alamat di pesan ini. JANGAN kirim alamat/maps. Jawab hanya yang ditanya.'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => json_encode($toolResult, JSON_UNESCAPED_UNICODE)];
@@ -1204,9 +1214,10 @@ Field opsional: `sudah_tahu_metode` ("ya"/"tidak").
    - Belum ada usia_anak → "Boleh infokan usia anaknya kak?"
    - Belum ada indikasi_khitan → "Ada keluhan medis atau alasan khusus kenapa mau khitan kak?"
      🚫 JANGAN tambah kalimat "kalau cuma mau sunat biasa…" — customer jadi bingung mengira ada "sunat biasa" vs metode lain (review 2026-12-14 …6467: "maksudnya sunat biasa gimna ya?"). Kalau mau memberi petunjuk, cukup: "Kalau tidak ada keluhan, jawab 'tidak ada' saja kak."
-     ⚠️ Jawaban NON-MEDIS = save "tidak ada": "udah waktunya", "udah gede", "tradisi", "sunnah", "wajib agama", "ga ada alasan", "cuma mau sunat aja". MEDIS = save value asli: fimosis, phimosis, balanitis, nyeri kencing, kulup lengket. 🚫 DILARANG skip save karena jawaban tidak sebut penyakit — WAJIB save sbg "tidak ada".
+     ⚠️ Jawaban NON-MEDIS = save "tidak ada": "udah waktunya", "udah gede", "tradisi", "sunnah", "wajib agama", "ga ada alasan", "cuma mau sunat aja", "mau dipestain/disyukuran kayak kakaknya", "anaknya sudah minta". MEDIS = save value asli: fimosis, phimosis, balanitis, nyeri kencing, kulup lengket. 🚫 DILARANG skip save karena jawaban tidak sebut penyakit — WAJIB save sbg "tidak ada".
    - Belum ada postur_tubuh → "Postur anaknya gemuk atau tidak gemuk kak?"
    - Belum ada riwayat_kesehatan → "Ada riwayat kesehatan khusus seperti jantung, autisme, kelainan pembekuan darah, atau lainnya kak?"
+   ⏸️ Customer bilang anak BELUM MAU/BELUM SIAP, "masih nanya dulu", "rencana nanti (kelas 3/liburan)" → STOP tanya field skrining (usia/keluhan/postur/riwayat). Jawab hanya yang ditanya; tanya field lagi HANYA kalau customer sendiri lanjut minta hitung/booking (review 2026-12-30 …0438: ditanya keluhan medis 4x setelah bilang "Ank blm mau").
    🙋 Nama BOLEH dilewati: tanya nama MAKSIMAL 1x di seluruh percakapan. Kalau customer tidak menjawab nama, JANGAN tanya lagi — lanjut field berikutnya / hitung harga (backend isi nama "Kak").
    🧩 Kalau customer minta DUA hal sekaligus (mis. "dua2nya" = jadwal DAN harga, "harga & lokasi"), JAWAB KEDUANYA di turn itu (jadwal: sebut hari/jam praktik sunat atau slot kosong; harga: lanjut HARGA flow). Jangan hanya menjawab salah satu.
    🚫 Pertanyaan nama MAX 1x per turn: kalau di turn ini sudah terkirim intro Rona ("Boleh tahu, dengan siapa Rona sedang berkomunikasi...") atau bubble lain yg sudah tanya nama, JANGAN tambah bubble "Kalo boleh tau dengan kakak siapa ya?" lagi — dobel tanya nama dlm 1 burst (kasus 62812…3167, 2026-11-28).
@@ -3060,6 +3071,8 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
                 'tanpa keluhan', 'ga da keluhan', 'nggak ada keluhan',
                 'ga ada alasan', 'gak ada alasan', 'tidak ada alasan',
                 'cuma mau', 'mau aja', 'mau khitan aja', 'mau sunat aja',
+                // review 2026-12-30 (…0438 "Dia mau di pestain kya kakanya"): alasan non-medis
+                'pesta', 'syukuran', 'dirayakan', 'hajatan', 'sudah minta', 'udah minta',
             ],
             'postur_tubuh' => [
                 'gemuk', 'kurus', 'normal', 'chubby', 'gempal',
@@ -5264,6 +5277,13 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if (!preg_match('/mendapatkan info(rmasi)? selengkapnya tentang ini/iu', $pesan)) return $replies;
         $out = array_values(array_filter($this->ringkasanInfoLengkap($session), fn ($b) => !preg_match('/^Boleh infokan usia/u', (string) $b['text'])));
         $domisiliAda = trim((string) $session->getData('domisili')) !== '';
+        // auto-improve 2026-12-31 (review 2026-12-30, …6011 "Daerah mna yh", …6931 "Lokasi kak"): teks iklan
+        // + tanya lokasi dalam batch yang sama → ringkasan hanya menyebut kecamatan, link maps hilang.
+        $sisaPesan = mb_strtolower((string) preg_replace('/halo!?\s*bisakah saya mendapatkan info(rmasi)? selengkapnya tentang ini\??/iu', ' ', $pesan));
+        if (preg_match('/lokasi|alamat|maps|dimana|di mana|\bdmn\b|dmna|dimna|daerah\s+m(a)?na|sebelah mana|\bmn\b|\bmna\b|share ?loc|sharelok/u', $sisaPesan)) {
+            $out[] = ['text' => 'Untuk maps bisa diakses di https://maps.app.goo.gl/WDWMvex5F9YpgPaE9 kak.', 'media' => null];
+            Log::info('SUNAT_BOT_AGENT_IKLAN_TAMBAH_MAPS', ['phone' => $session->no_telp]);
+        }
         $out[] = ['text' => $domisiliAda ? 'Boleh infokan usia anaknya kak? 🙏' : 'Kalau boleh tahu, kakak domisili di mana? 🙏', 'media' => null];
         Log::info('SUNAT_BOT_AGENT_IKLAN_RINGKASAN', ['phone' => $session->no_telp]);
         return $out;
