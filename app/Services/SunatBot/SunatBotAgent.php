@@ -119,6 +119,12 @@ class SunatBotAgent
             return $empati;
         }
 
+        // auto-improve 2027-01-01 (review 2026-12-31, kasus …0852): setelah balasan keberatan (link Rona),
+        // customer jawab "siap" / "udh sya wa rona" → bot malah mulai skrining & mengulang pertanyaan keluhan.
+        if ($tutup = $this->balasanSetelahKeberatan($session, $userMessage)) {
+            return $tutup;
+        }
+
         $apiKey = (string) env('OPENAI_API_KEY', '');
         if ($apiKey === '') {
             Log::warning('SUNAT_BOT_AGENT_NO_KEY', ['phone' => $session->no_telp ?? null]);
@@ -3383,6 +3389,36 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
             'signal'   => null,
             'escalate' => false,
         ];
+    }
+
+    /**
+     * auto-improve 2027-01-01 (review 2026-12-31, kasus …0852): sesudah balasanKeberatanJauhMahal
+     * (≤24 jam) customer hanya mengiyakan ("siap", "ok") atau bilang sudah menghubungi Rona/admin →
+     * jangan mulai/ulang skrining; cukup 1 bubble penutup. Pertanyaan/pesan lain tetap ke agent.
+     */
+    private function balasanSetelahKeberatan(BotSession $session, string $userMessage): ?array
+    {
+        $ts = $session->getData('_keberatan_dibalas');
+        if (!$ts || $session->getData('_keberatan_ditutup')) return null;
+        try {
+            if (\Carbon\Carbon::parse($ts)->lt(now()->subHours(24))) return null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+        $m = trim(mb_strtolower($userMessage));
+        if ($m === '' || str_contains($m, '?')) return null;
+        $oke = (bool) preg_match('/^(siap|ok(e|ey|ay)?|baik|iya+|iy|ya|y|sip|makasih|terima ?kasih|thanks?|thx)(\s+(kak|ka|kk|min|mba|mbak|deh))?[\s!.🙏👍]*$/u', $m);
+        $sudahHubungi = (bool) preg_match('/\b(udah|udh|sudah|sdh|dah|uda)\b.{0,15}\b(wa|chat|hubungi|kontak|japri|pc|whatsapp|telp|telepon)\b.{0,15}\b(rona|admin|adminnya)\b/u', $m)
+            || (bool) preg_match('/\b(udah|udh|sudah|sdh|dah)\b.{0,20}\brona\b/u', $m);
+        if (!$oke && !$sudahHubungi) return null;
+        $text = $sudahHubungi
+            ? 'Baik kak, terima kasih 🙏 Admin kami Rona akan bantu lanjut di sana ya.'
+            : 'Baik kak 🙏 Silakan lanjut dengan admin kami Rona di link tadi ya. Kalau ada pertanyaan lain, kami siap bantu.';
+        $session->setData('_keberatan_ditutup', now()->toDateTimeString());
+        $replies = [['text' => $text, 'media' => null]];
+        $this->saveHistory($session, $this->loadHistory($session), $userMessage, $replies);
+        Log::info('SUNAT_BOT_AGENT_KEBERATAN_DITUTUP', ['phone' => $session->no_telp, 'sudah_hubungi' => $sudahHubungi]);
+        return ['handled' => true, 'replies' => $replies, 'signal' => null, 'escalate' => false];
     }
 
     private function toolSendHargaQuote(BotSession $session): array
