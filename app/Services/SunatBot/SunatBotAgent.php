@@ -768,6 +768,10 @@ class SunatBotAgent
         // sapaan "Halo kak" di tengah obrolan.
         $replies = $this->bersihkanMarkerInternal($session, $replies);
         $replies = $this->buangMetodeUlang($session, $replies, (string) $userMessage);
+        // auto-improve 2027-01-02 (review 2027-01-01, …1650/…8060/…7783): metode dikirim + "Iya/Betul kak, teknoklamp…"
+        // padahal customer cuma jawab domisili / tanya bekas; "sy di grubug" → "Baik kak Grubug".
+        $replies = $this->buangMetodeTakDitanya($session, $replies, (string) $userMessage);
+        $replies = $this->janganPanggilDomisiliSbgNama($session, $replies, (string) $userMessage);
         $replies = $this->buangParafraseDurasiSembuh($session, $replies);
         $replies = $this->gantiSapaanTengahObrolan($session, $replies);
         $replies = $this->jawabJamPraktikTerlewat($session, $replies, (string) $userMessage);
@@ -5248,6 +5252,70 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         if (!$adaTeks) return $replies;
         Log::info('SUNAT_BOT_AGENT_DROP_METODE_ULANG', ['phone' => $session->no_telp, 'dibuang' => count($buang)]);
         return $sisa;
+    }
+
+    /**
+     * auto-improve 2027-01-02 (review 2027-01-01): customer jawab "Kota Tangerang" (…1650) → bot kirim
+     * foto+template metode + "Iya kak, metode yang kami pakai adalah teknoklamp…"; customer tanya
+     * "tetap ada bekas nya gak?" (…8060) → "Betul kak, teknoklamp itu…". Prompt ANTI-FIXATION sudah
+     * ada tapi tidak dipatuhi → guard deterministik:
+     * - pesan tidak menyinggung metode/hasil/luka sama sekali → foto+template metode dibuang;
+     * - bubble afirmasi "Betul/Iya kak … teknoklamp" dibuang kalau customer tidak menyebut metode.
+     * Bundle quote harga (send_harga_quote) tidak disentuh.
+     */
+    private function buangMetodeTakDitanya(BotSession $session, array $replies, string $userMessage): array
+    {
+        if (count($replies) < 2) return $replies;
+        foreach ($replies as $b) {
+            $t = (string) ($b['text'] ?? '');
+            if (mb_stripos($t, 'Paket sunat di Sunatboy sudah termasuk') !== false || preg_match('/^Harga:\s*Rp/u', trim($t))) return $replies;
+        }
+        $m = mb_strtolower($userMessage);
+        $sebutMetode = (bool) preg_match('/metode|teknik|tekno|klamp|klem|alat|laser|cara|prosedur|proses|jahit|gunting|potong|cauter|kauter|elektro|electro|teknologi|konvensional|modern/u', $m);
+        $relevanMetode = $sebutMetode || preg_match('/bekas|hasil|rapi|perban|balut|darah|luka|sembuh|tindakan|ring|smart/u', $m);
+        $buang = [];
+        foreach ($replies as $i => $b) {
+            $t = trim((string) ($b['text'] ?? ''));
+            if (!$relevanMetode && empty($b['media']) && mb_stripos($t, 'metode teknoklamp kak:') !== false) {
+                $buang[] = $i;
+                if ($i > 0 && !empty($replies[$i - 1]['media']) && trim((string) ($replies[$i - 1]['text'] ?? '')) === '') $buang[] = $i - 1;
+                continue;
+            }
+            if (!$sebutMetode && empty($b['media']) && preg_match('/^(betul|iya|iyaa|ya|benar)\s+kak\b/iu', $t) && mb_stripos($t, 'teknoklamp') !== false) {
+                $buang[] = $i;
+            }
+        }
+        if ($buang === []) return $replies;
+        $sisa = [];
+        foreach ($replies as $i => $b) if (!in_array($i, $buang, true)) $sisa[] = $b;
+        $adaTeks = false;
+        foreach ($sisa as $b) if (trim((string) ($b['text'] ?? '')) !== '') $adaTeks = true;
+        if (!$adaTeks) return $replies;
+        Log::info('SUNAT_BOT_AGENT_DROP_METODE_TAK_DITANYA', ['phone' => $session->no_telp, 'dibuang' => count($buang)]);
+        return $sisa;
+    }
+
+    /**
+     * auto-improve 2027-01-02 (review 2027-01-01, …7783): "sy di grubug" → "Baik kak Grubug 🙏" — nama
+     * daerah dipakai sebagai panggilan. Kalau pesan berbentuk "(saya) di/dari X", "kak X" → "kak".
+     */
+    private function janganPanggilDomisiliSbgNama(BotSession $session, array $replies, string $userMessage): array
+    {
+        $m = trim(mb_strtolower($userMessage));
+        if (!preg_match('/^(?:(?:sy|saya|sya|aku|kami)\s+)?(?:tinggal\s+)?(?:di|dari|dr|daerah)\s+([\p{L}\s.]{2,40}?)[\s.!?]*$/u', $m, $mm)) return $replies;
+        $tempat = trim($mm[1]);
+        if ($tempat === '') return $replies;
+        $re = '/\bkak\s+' . preg_quote($tempat, '/') . '\b/iu';
+        $ubah = false;
+        foreach ($replies as $i => $b) {
+            $t = (string) ($b['text'] ?? '');
+            if ($t !== '' && preg_match($re, $t)) {
+                $replies[$i]['text'] = preg_replace($re, 'kak', $t);
+                $ubah = true;
+            }
+        }
+        if ($ubah) Log::info('SUNAT_BOT_AGENT_DOMISILI_BUKAN_NAMA', ['phone' => $session->no_telp]);
+        return $replies;
     }
 
     /**
