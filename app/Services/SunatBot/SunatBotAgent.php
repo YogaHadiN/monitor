@@ -786,6 +786,8 @@ class SunatBotAgent
         $replies = $this->jawabBedaBrand($replies, (string) $userMessage);
         // dr. Yoga 2027-01-01 ("ngaco jawabannya"): "Dokternya muslim kak?" dijawab profil dokter umum → wajib jawab "iya, muslim".
         $replies = $this->jawabDokterMuslim($replies, (string) $userMessage);
+        // dr. Yoga 2027-01-01: "langsung bisa jalan / saya naik motor" dan "sesuai syariat?" dijawab dgn kalimat dr. Yoga.
+        $replies = $this->jawabFaktaDokter($replies, (string) $userMessage);
         // dr. Yoga 2026-12-29: teks iklan "Bisakah saya mendapatkan info selengkapnya tentang ini?" → selalu ringkasan dulu, tanya domisili di akhir.
         if (!$escalate) $replies = $this->iklanSelaluRingkasan($session, $replies, (string) $userMessage);
         // dr. Yoga 2026-12-29: customer minta konsultasi langsung dengan dokter → handoff ke manusia (link WA dikirim ke dr. Yoga di notifikasi handoff).
@@ -5363,6 +5365,39 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         array_unshift($replies, ['text' => 'Iya kak, dokternya muslim 🙏', 'media' => null]);
         Log::info('SUNAT_BOT_AGENT_JAWAB_DOKTER_MUSLIM');
         return $replies;
+    }
+
+    /**
+     * Jawaban baku dari dr. Yoga (2027-01-01, kasus …1766) untuk pertanyaan yang sebelumnya diabaikan bot
+     * (bot malah lanjut skrining postur/riwayat). Bubble fakta disisipkan di depan; tidak dobel kalau sudah dijawab.
+     */
+    private function jawabFaktaDokter(array $replies, string $userMessage): array
+    {
+        $u = mb_strtolower($userMessage);
+        $fakta = [
+            [
+                're'   => '/naik motor|bawa motor|pakai motor|pake motor|bonceng|langsung (bisa )?(jalan|pulang)|bisa langsung (jalan|pulang)|(bisa|udah?|sudah) (langsung )?(bisa )?(jalan|pulang)\\s*(kak|ya|gak|ga|nggak)?\\s*\\?|setelah (sunat|khitan|tindakan) (bisa )?(jalan|pulang)/u',
+                'ada'  => '/naik motor|bisa (langsung )?(jalan|pulang)/iu',
+                'text' => 'Tidak ada masalah kalau naik motor kak 🙏 Anak bisa langsung jalan dan naik motor setelah tindakan sunat.',
+                'log'  => 'MOTOR',
+            ],
+            [
+                're'   => '/syar[i\x{2019}\x27]?[ae]?at|syareat|syariah|sesuai (ajaran )?(islam|agama|sunnah)|secara (islam|agama)|halal/u',
+                'ada'  => '/syari|najis/iu',
+                'text' => 'Sesuai syariat kak 🙏 Yang penting saat kencing, air kencing tidak mengotori kulit lagi / mengumpul di kulit penis, jadi najisnya bisa dengan mudah dibersihkan.',
+                'log'  => 'SYARIAT',
+            ],
+        ];
+        $tambah = [];
+        foreach ($fakta as $f) {
+            if (!preg_match($f['re'], $u)) continue;
+            $sudah = false;
+            foreach ($replies as $b) { if (preg_match($f['ada'], (string) ($b['text'] ?? ''))) { $sudah = true; break; } }
+            if ($sudah) continue;
+            $tambah[] = ['text' => $f['text'], 'media' => null];
+            Log::info('SUNAT_BOT_AGENT_JAWAB_FAKTA_' . $f['log']);
+        }
+        return $tambah ? array_values(array_merge($tambah, $replies)) : $replies;
     }
 
     private function jawabSalam(array $replies, string $userMessage): array
