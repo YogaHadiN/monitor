@@ -784,6 +784,8 @@ class SunatBotAgent
         $replies = $this->jawabSalam($replies, (string) $userMessage);
         // dr. Yoga 2026-12-28 ("sunatboy dan safubot beda brand"): pertanyaan apakah SunatBoy sama dgn brand lain wajib dijawab.
         $replies = $this->jawabBedaBrand($replies, (string) $userMessage);
+        // dr. Yoga 2027-01-01 ("ngaco jawabannya"): "Dokternya muslim kak?" dijawab profil dokter umum → wajib jawab "iya, muslim".
+        $replies = $this->jawabDokterMuslim($replies, (string) $userMessage);
         // dr. Yoga 2026-12-29: teks iklan "Bisakah saya mendapatkan info selengkapnya tentang ini?" → selalu ringkasan dulu, tanya domisili di akhir.
         if (!$escalate) $replies = $this->iklanSelaluRingkasan($session, $replies, (string) $userMessage);
         // dr. Yoga 2026-12-29: customer minta konsultasi langsung dengan dokter → handoff ke manusia (link WA dikirim ke dr. Yoga di notifikasi handoff).
@@ -5341,6 +5343,26 @@ Customer: "Kemarin ada yg udah kering terus ngelupas sendiri, terus ini pas dili
         array_unshift($replies, ['text' => 'Bukan kak, SunatBoy tidak berafiliasi dengan brand sunat lain. SunatBoy adalah layanan sunat Klinik Jati Elok 🙏']);
         // buang konfirmasi generik yg menyiratkan "iya sama"
         return array_values(array_filter($replies, fn ($b) => !preg_match('/^\s*iya kak, sunatboy adalah layanan sunat di klinik jati elok/iu', (string) ($b['text'] ?? ''))));
+    }
+
+    /**
+     * Customer menanyakan agama dokter/perawat ("dokternya muslim kak?", "dokter islam?", "yang nyunat muslim?").
+     * Kasus 2027-01-01: bot menjawab "dokter umum berpengalaman" → dr. Yoga membalas manual "dokter nya muslim kak".
+     * Jawaban fakta dipasang di bubble pertama; bubble yang hanya mengulang profil dokter dibuang.
+     */
+    private function jawabDokterMuslim(array $replies, string $userMessage): array
+    {
+        $u = mb_strtolower($userMessage);
+        if (!preg_match('/\b(muslim|moslem|islam|agama(nya)?)\b/u', $u)) return $replies;
+        if (!preg_match('/dok(ter|ternya|tor)?\b|\bdr\b|perawat|yang (nyunat|sunat|khitan|tindakan)|yg (nyunat|sunat|khitan|tindakan)|tenaga medis|nakes/u', $u)) return $replies;
+        foreach ($replies as $b) {
+            if (preg_match('/muslim|beragama islam/iu', (string) ($b['text'] ?? ''))) return $replies;
+        }
+        $replies = array_values(array_filter($replies, fn ($b) => !empty($b['media'])
+            || !preg_match('/^\s*yang melakukan tindakan adalah dokter umum/iu', (string) ($b['text'] ?? ''))));
+        array_unshift($replies, ['text' => 'Iya kak, dokternya muslim 🙏', 'media' => null]);
+        Log::info('SUNAT_BOT_AGENT_JAWAB_DOKTER_MUSLIM');
+        return $replies;
     }
 
     private function jawabSalam(array $replies, string $userMessage): array
